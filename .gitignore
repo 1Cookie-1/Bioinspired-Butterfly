@@ -81,7 +81,9 @@ vcpkg_installed/
 *.s19
 
 # ---------- IDE / OS ----------
-.vscode/
+!.vscode/
+.vscode/*
+!.vscode/settings.json
 .cache/
 .clangd/
 Thumbs.db

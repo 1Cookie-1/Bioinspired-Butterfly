@@ -10,7 +10,7 @@ cmake_minimum_required(VERSION 3.22)
 # Setup compiler settings
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS ON)
+set(CMAKE_C_EXTENSIONS OFF)
 
 
 # Define the build type
@@ -44,12 +44,26 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user sources here
+    Application/app.c
+    Application/app_entry.c
+    Application/app_scheduler.c
+    Application/app_state.c
+    BSP/bsp_board/bsp_board.c
+    BSP/bsp_pwm/bsp_pwm.c
+    BSP/bsp_time/bsp_time.c
+    Common/common_time.c
+    Modules/actuator/actuator.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    # Add user defined include paths
+    Application
+    BSP/bsp_board
+    BSP/bsp_pwm
+    BSP/bsp_time
+    Common
+    Config
+    Modules/actuator
 )
 
 # Add project symbols (macros)
@@ -66,3 +80,19 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+# Keep CubeMX sources unchanged while routing the startup file's main reference
+# to our user-owned Super Loop entry point.
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--wrap=main)
+
+# Retain ELF/map and also emit standard flashing formats for the selected MCU.
+if(CMAKE_OBJCOPY)
+    add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+                ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.hex
+        COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+                ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin
+        COMMENT "Generating HEX and BIN firmware images"
+        VERBATIM
+    )
+endif()
