@@ -1,3 +1,6 @@
+# CMake reads the toolchain more than once in one configure; do not append twice.
+include_guard(GLOBAL)
+
 set(CMAKE_SYSTEM_NAME               Generic)
 set(CMAKE_SYSTEM_PROCESSOR          arm)
 

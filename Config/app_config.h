@@ -16,6 +16,9 @@
 /** 按键扫描周期（毫秒） */
 #define APP_KEY_SCAN_PERIOD_MS  (10U)
 
+/** 非阻塞按键稳定时间；软件假设，需实物验证（不代表执行器授权）。 */
+#define APP_KEY_DEBOUNCE_MS     (30U)
+
 /** LED 刷新周期（毫秒） */
 #define APP_LED_PERIOD_MS       (10U)
 

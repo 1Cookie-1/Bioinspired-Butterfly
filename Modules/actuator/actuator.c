@@ -1,79 +1,117 @@
-/**
- * @file    actuator.c
- * @brief   通用执行器接口实现：静态注册表 + 分发。
- * @note    不依赖 HAL，可用于 PC 端单元测试；不使用动态内存。
- */
+/** HAL-independent static driver registry with explicit enable interlocks. */
 #include "actuator.h"
+#include <stdbool.h>
 #include <stddef.h>
 
-/* 按类型索引的驱动注册表，静态存储，未注册项为 NULL */
-static const Actuator_Driver_t *s_drivers[ACTUATOR_TYPE_COUNT];
+static Actuator_Driver_t s_drivers[ACTUATOR_TYPE_COUNT];
+static bool s_registered[ACTUATOR_TYPE_COUNT];
+static bool s_initialized[ACTUATOR_TYPE_COUNT];
+static bool s_enabled[ACTUATOR_TYPE_COUNT];
+static bool s_authorized;
+static ErrorCode_e s_fault;
 
-/** 校验类型并返回对应驱动指针；非法/未注册返回 NULL */
-static const Actuator_Driver_t *driver_of(Actuator_Type_e type)
+static bool valid_type(Actuator_Type_e type)
 {
-    if (type <= ACTUATOR_TYPE_NONE || type >= ACTUATOR_TYPE_COUNT) {
-        return NULL;
-    }
-    return s_drivers[type];
+    return type > ACTUATOR_TYPE_NONE && type < ACTUATOR_TYPE_COUNT;
 }
 
 ErrorCode_e Actuator_Register(Actuator_Type_e type, const Actuator_Driver_t *driver)
 {
-    if (type <= ACTUATOR_TYPE_NONE || type >= ACTUATOR_TYPE_COUNT) {
-        return ERR_INVALID_PARAM;
-    }
-    if (driver == NULL) {
-        return ERR_NULL_PTR;
-    }
-    s_drivers[type] = driver;
+    if (!valid_type(type)) { return ERR_INVALID_PARAM; }
+    if (driver == NULL) { return ERR_NULL_PTR; }
+    if (s_fault != ERR_OK) { return ERR_INVALID_STATE; }
+    if (s_registered[type]) { return ERR_BUSY; }
+    s_drivers[type] = *driver; /* caller's descriptor may be stack allocated */
+    s_registered[type] = true;
     return ERR_OK;
+}
+
+ErrorCode_e Actuator_SetEnableAuthorized(bool authorized)
+{
+    if (s_fault != ERR_OK) { return ERR_INVALID_STATE; }
+    s_authorized = authorized;
+    if (!authorized) {
+        ErrorCode_e first = ERR_OK;
+        for (unsigned i = 1U; i < ACTUATOR_TYPE_COUNT; ++i) {
+            if (s_enabled[i]) {
+                ErrorCode_e result = Actuator_Stop((Actuator_Type_e)i);
+                if (first == ERR_OK) { first = result; }
+            }
+        }
+        return first;
+    }
+    return ERR_OK;
+}
+
+ErrorCode_e Actuator_GetFault(void) { return s_fault; }
+
+ErrorCode_e Actuator_LatchFault(ErrorCode_e reason)
+{
+    ErrorCode_e first = ERR_OK;
+    s_authorized = false;
+    if (s_fault == ERR_OK) { s_fault = (reason == ERR_OK) ? ERR_UNKNOWN : reason; }
+    for (unsigned i = 1U; i < ACTUATOR_TYPE_COUNT; ++i) {
+        ErrorCode_e result;
+        s_enabled[i] = false;
+        if (!s_registered[i]) { continue; }
+        result = (s_drivers[i].stop != NULL) ? s_drivers[i].stop() : ERR_NOT_SUPPORTED;
+        if (first == ERR_OK && result != ERR_OK) { first = result; }
+    }
+    return first;
 }
 
 ErrorCode_e Actuator_Init(Actuator_Type_e type, void *cfg)
 {
-    const Actuator_Driver_t *d = driver_of(type);
-    if (d == NULL) {
-        return ERR_NOT_FOUND;
-    }
-    if (d->init == NULL) {
-        return ERR_NOT_SUPPORTED;
-    }
-    return d->init(cfg);
+    ErrorCode_e result;
+    if (!valid_type(type)) { return ERR_INVALID_PARAM; }
+    if (!s_registered[type]) { return ERR_NOT_FOUND; }
+    if (s_drivers[type].init == NULL) { return ERR_NOT_SUPPORTED; }
+    if (s_fault != ERR_OK) { return ERR_INVALID_STATE; }
+    if (s_initialized[type]) { return ERR_INVALID_STATE; }
+    result = s_drivers[type].init(cfg);
+    if (result == ERR_OK) { s_initialized[type] = true; }
+    else { (void)Actuator_LatchFault(result); }
+    return result;
 }
 
 ErrorCode_e Actuator_Enable(Actuator_Type_e type)
 {
-    const Actuator_Driver_t *d = driver_of(type);
-    if (d == NULL) {
-        return ERR_NOT_FOUND;
-    }
-    if (d->enable == NULL) {
+    if (!valid_type(type)) { return ERR_INVALID_PARAM; }
+    if (!s_registered[type]) { return ERR_NOT_FOUND; }
+    if (s_drivers[type].enable == NULL || s_drivers[type].stop == NULL) {
         return ERR_NOT_SUPPORTED;
     }
-    return d->enable();
+    if (s_fault != ERR_OK || !s_authorized || !s_initialized[type]) {
+        return ERR_INVALID_STATE;
+    }
+    if (s_enabled[type]) { return ERR_OK; }
+    ErrorCode_e result = s_drivers[type].enable();
+    if (result == ERR_OK) { s_enabled[type] = true; }
+    else { (void)Actuator_LatchFault(result); }
+    return result;
 }
 
 ErrorCode_e Actuator_Stop(Actuator_Type_e type)
 {
-    const Actuator_Driver_t *d = driver_of(type);
-    if (d == NULL) {
-        return ERR_NOT_FOUND;
-    }
-    if (d->stop == NULL) {
-        return ERR_NOT_SUPPORTED;
-    }
-    return d->stop();
+    ErrorCode_e result;
+    if (!valid_type(type)) { return ERR_INVALID_PARAM; }
+    if (!s_registered[type]) { return ERR_NOT_FOUND; }
+    if (s_drivers[type].stop == NULL) { return ERR_NOT_SUPPORTED; }
+    s_enabled[type] = false;
+    result = s_drivers[type].stop();
+    if (result != ERR_OK) { (void)Actuator_LatchFault(result); }
+    return result;
 }
 
 ErrorCode_e Actuator_SetTarget(Actuator_Type_e type, int32_t target)
 {
-    const Actuator_Driver_t *d = driver_of(type);
-    if (d == NULL) {
-        return ERR_NOT_FOUND;
+    if (!valid_type(type)) { return ERR_INVALID_PARAM; }
+    if (!s_registered[type]) { return ERR_NOT_FOUND; }
+    if (s_drivers[type].set_target == NULL) { return ERR_NOT_SUPPORTED; }
+    if (!s_authorized || !s_initialized[type] || !s_enabled[type] || s_fault != ERR_OK) {
+        return ERR_INVALID_STATE;
     }
-    if (d->set_target == NULL) {
-        return ERR_NOT_SUPPORTED;
-    }
-    return d->set_target(target);
+    ErrorCode_e result = s_drivers[type].set_target(target);
+    if (result != ERR_OK) { (void)Actuator_LatchFault(result); }
+    return result;
 }

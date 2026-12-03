@@ -33,10 +33,13 @@ ErrorCode_e Bsp_Board_Init(void)
     MX_GPIO_Init();
     MX_I2C1_Init();
     MX_TIM3_Init();
+    /* TIM3 就绪后立即停止；后续外设初始化失败也不应留下活动输出。 */
+    ErrorCode_e result = BSP_Pwm_Stop();
+    if (result != ERR_OK) { return result; }
     MX_USART1_UART_Init();
 
     /* 安全：确保全部 PWM 通道处于停止状态 */
-    return BSP_Pwm_Stop();
+    return ERR_OK;
 }
 
 void Bsp_Board_Idle(void)

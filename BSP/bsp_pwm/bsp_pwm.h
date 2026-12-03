@@ -28,19 +28,20 @@ typedef enum {
 /**
  * @brief  初始化 PWM，并确保所有通道处于停止（安全关闭）状态。
  *         定时器配置已由 CubeMX MX_TIM3_Init 完成。
- * @return ERR_OK 成功。
+ * @return ERR_OK 成功；ERR_HW_FAULT 停止失败；ERR_INVALID_STATE TIM3 未就绪。
  */
 ErrorCode_e BSP_Pwm_Init(void);
 
 /**
  * @brief  启动所有 PWM 通道输出。
- * @return ERR_OK 成功；ERR_HW_FAULT 底层启动失败。
+ * @return ERR_OK 成功；ERR_HW_FAULT 启动失败（尝试全部停止）；ERR_INVALID_STATE 未就绪。
  */
 ErrorCode_e BSP_Pwm_Start(void);
 
 /**
  * @brief  停止所有 PWM 通道输出（执行器安全关闭）。
- * @return ERR_OK 成功；ERR_HW_FAULT 底层停止失败。
+ * @return ERR_OK 成功；ERR_HW_FAULT 停止失败（继续关闭其余通道并全部清零）；
+ *         ERR_INVALID_STATE TIM3 未就绪，不访问寄存器。
  */
 ErrorCode_e BSP_Pwm_Stop(void);
 

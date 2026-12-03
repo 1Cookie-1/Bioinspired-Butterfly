@@ -11,15 +11,12 @@ int __wrap_main(void);
 
 int __wrap_main(void)
 {
-    ErrorCode_e result = Bsp_Board_Init();
-    if (result == ERR_OK) {
-        App_Init();                 /* 内部确保执行器保持安全关闭 */
-    } else {
-        App_Fault_Handler();        /* 板级初始化失败 -> 进入 ERROR */
-    }
+    ErrorCode_e result = App_Init();
 
     for (;;) {
-        App_Loop();
+        if (result == ERR_OK) {
+            result = App_Loop();
+        }
         Bsp_Board_Idle();           /* WFI 等待 SysTick，无 RTOS */
     }
 }

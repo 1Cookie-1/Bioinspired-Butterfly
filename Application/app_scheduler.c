@@ -20,29 +20,52 @@ static TimeMs_t s_last_led;
 static TimeMs_t s_led_toggle_time;
 static bool s_led_on;
 static bool s_key_prev;
+static bool s_key_candidate;
+static bool s_key_armed;
+static TimeMs_t s_key_candidate_since;
+static bool s_initialized;
+
+_Static_assert(APP_KEY_DEBOUNCE_MS >= APP_KEY_SCAN_PERIOD_MS, "Debounce must span a scan period");
 
 /** 状态机任务：处理一个待处理事件 */
-static void task_state_update(void)
+static ErrorCode_e task_state_update(void)
 {
-    (void)App_State_Update();
+    ErrorCode_e result = App_State_Update();
+    if (result != ERR_OK) {
+        App_State_LatchFault(APP_FAULT_STATE, result);
+    }
+    return result;
 }
 
-/** 按键任务：按下边沿触发启动/停止/故障清除 */
-static void task_key_scan(void)
+/** 临时演示按键：稳定释放后允许一次按下；不提供执行器授权。 */
+static ErrorCode_e task_key_scan(TimeMs_t now)
 {
-    bool cur = BSP_Key_IsPressed();
+    bool raw = BSP_Key_IsPressed();
     App_State_e st;
 
-    if (cur && !s_key_prev) { /* 检测到按下边沿 */
+    if (raw != s_key_candidate) {
+        s_key_candidate = raw;
+        s_key_candidate_since = now;
+        return ERR_OK;
+    }
+    if (Common_Time_ElapsedMs(now, s_key_candidate_since) < APP_KEY_DEBOUNCE_MS) {
+        return ERR_OK;
+    }
+    if (!s_key_candidate) {
+        s_key_armed = true; /* 稳定释放后才允许新按下；启动时按住不会触发 */
+        s_key_prev = false;
+    } else if (s_key_armed && !s_key_prev) {
+        s_key_armed = false;
+        s_key_prev = true;
         st = App_State_Get();
         if (st == APP_STATE_IDLE || st == APP_STATE_READY) {
-            (void)App_State_PostEvent(APP_EVENT_START_REQUEST);
+            return App_State_PostEvent(APP_EVENT_START_REQUEST);
         } else if (st == APP_STATE_RUNNING) {
-            (void)App_State_PostEvent(APP_EVENT_STOP_REQUEST);
+            return App_State_PostEvent(APP_EVENT_STOP_REQUEST);
         }
         /* ERROR：故障锁存，按键不处理 */
     }
-    s_key_prev = cur;
+    return ERR_OK;
 }
 
 /** LED 任务：按状态显示不同闪烁节奏 */
@@ -75,28 +98,37 @@ static void task_led_update(void)
     }
 }
 
-void App_Scheduler_Init(void)
+ErrorCode_e App_Scheduler_Init(void)
 {
-    s_last_state = BSP_Time_GetMs();
-    s_last_key   = BSP_Time_GetMs();
-    s_last_led   = BSP_Time_GetMs();
-    s_led_toggle_time = BSP_Time_GetMs();
+    TimeMs_t now = BSP_Time_GetMs();
+    s_last_state = now;
+    s_last_key   = now;
+    s_last_led   = now;
+    s_led_toggle_time = now;
     s_led_on     = false;
-    s_key_prev   = BSP_Key_IsPressed();
+    s_key_candidate = BSP_Key_IsPressed();
+    s_key_prev = s_key_candidate;
+    s_key_armed = false;
+    s_key_candidate_since = now;
     BSP_Led_Off();
+    s_initialized = true;
+    return ERR_OK;
 }
 
 ErrorCode_e App_Scheduler_Run(void)
 {
+    if (!s_initialized) { return ERR_INVALID_STATE; }
     TimeMs_t now = BSP_Time_GetMs();
 
     if (Common_Time_ElapsedMs(now, s_last_state) >= APP_STATE_PERIOD_MS) {
         s_last_state = now;
-        task_state_update();
+        ErrorCode_e result = task_state_update();
+        if (result != ERR_OK) { return result; }
     }
     if (Common_Time_ElapsedMs(now, s_last_key) >= APP_KEY_SCAN_PERIOD_MS) {
         s_last_key = now;
-        task_key_scan();
+        ErrorCode_e result = task_key_scan(now);
+        if (result != ERR_OK) { return result; }
     }
     if (Common_Time_ElapsedMs(now, s_last_led) >= APP_LED_PERIOD_MS) {
         s_last_led = now;

@@ -1,108 +1,147 @@
-/**
- * @file    test_app_state.c
- * @brief   Application/app_state 状态机的 PC 端单元测试。
- */
 #include "test_framework.h"
-#include "app_state.h"
+/* Include implementation only in this target to inject corrupt states without a production reset/setter API. */
+#include "../Application/app_state.c"
 
-static void test_normal_flow(void)
+static void step(App_Event_e event, App_State_e expected)
 {
-    App_State_Init();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_INIT);
-
-    /* INIT -> IDLE */
-    App_State_PostEvent(APP_EVENT_INIT_DONE);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_IDLE);
-
-    /* IDLE -> READY */
-    App_State_PostEvent(APP_EVENT_START_REQUEST);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_READY);
-
-    /* READY -> RUNNING */
-    App_State_PostEvent(APP_EVENT_START_REQUEST);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_RUNNING);
-
-    /* RUNNING -> IDLE（停止即回到安全待机） */
-    App_State_PostEvent(APP_EVENT_STOP_REQUEST);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_IDLE);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(event), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_Get(), expected);
 }
 
-static void test_fault_latched(void)
+static void normal(void)
 {
     App_State_Init();
-    App_State_PostEvent(APP_EVENT_INIT_DONE);
-    App_State_Update();                 /* IDLE */
-    App_State_PostEvent(APP_EVENT_START_REQUEST);
-    App_State_Update();                 /* READY */
-
-    /* READY -> ERROR */
-    App_State_PostEvent(APP_EVENT_FAULT);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_ERROR);
-
-    /* 故障锁存：任何事件（启动/停止/初始化完成）都不能清除 ERROR */
-    App_State_PostEvent(APP_EVENT_START_REQUEST);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_ERROR);
-    App_State_PostEvent(APP_EVENT_STOP_REQUEST);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_ERROR);
-    App_State_PostEvent(APP_EVENT_INIT_DONE);
-    App_State_Update();
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_ERROR);
-}
-
-static void test_invalid_transition_ignored(void)
-{
-    App_State_Init();
-    App_State_PostEvent(APP_EVENT_INIT_DONE);
-    App_State_Update();                 /* IDLE */
-
-    /* IDLE 下 STOP_REQUEST 为非法迁移，状态应保持不变 */
-    App_State_PostEvent(APP_EVENT_STOP_REQUEST);
-    TEST_ASSERT_EQ_INT((int)App_State_Update(), (int)ERR_INVALID_STATE);
-    TEST_ASSERT_EQ_INT((int)App_State_Get(), (int)APP_STATE_IDLE);
-}
-
-static void test_invalid_event_param(void)
-{
-    App_State_Init();
-    TEST_ASSERT_EQ_INT((int)App_State_PostEvent(APP_EVENT_NONE), (int)ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT((int)App_State_PostEvent((App_Event_e)(APP_EVENT_COUNT + 1)),
-                       (int)ERR_INVALID_PARAM);
-}
-
-static void test_queue_overflow(void)
-{
-    int i;
-    App_State_Init();
-    /* 队列容量为 8，投递 8 个应成功，第 9 个应返回 ERR_BUSY */
-    for (i = 0; i < 8; ++i) {
-        TEST_ASSERT_EQ_INT((int)App_State_PostEvent(APP_EVENT_INIT_DONE), (int)ERR_OK);
-    }
-    TEST_ASSERT_EQ_INT((int)App_State_PostEvent(APP_EVENT_INIT_DONE), (int)ERR_BUSY);
-}
-
-static void test_state_name(void)
-{
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_INIT);
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+    step(APP_EVENT_INIT_DONE, APP_STATE_IDLE);
+    step(APP_EVENT_STOP_REQUEST, APP_STATE_IDLE);
+    step(APP_EVENT_START_REQUEST, APP_STATE_READY);
+    App_State_Init(); /* repeated init must not reset state */
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_READY);
+    step(APP_EVENT_STOP_REQUEST, APP_STATE_IDLE);
+    step(APP_EVENT_START_REQUEST, APP_STATE_READY);
+    step(APP_EVENT_START_REQUEST, APP_STATE_RUNNING);
+    step(APP_EVENT_STOP_REQUEST, APP_STATE_IDLE);
     TEST_ASSERT_EQ_STR(App_State_Name(APP_STATE_INIT), "INIT");
     TEST_ASSERT_EQ_STR(App_State_Name(APP_STATE_IDLE), "IDLE");
     TEST_ASSERT_EQ_STR(App_State_Name(APP_STATE_READY), "READY");
     TEST_ASSERT_EQ_STR(App_State_Name(APP_STATE_RUNNING), "RUNNING");
     TEST_ASSERT_EQ_STR(App_State_Name(APP_STATE_ERROR), "ERROR");
+    TEST_ASSERT_EQ_STR(App_State_Name((App_State_e)-1), "UNKNOWN");
 }
 
-int main(void)
+static void fault(void)
 {
-    TEST_RUN(test_normal_flow);
-    TEST_RUN(test_fault_latched);
-    TEST_RUN(test_invalid_transition_ignored);
-    TEST_RUN(test_invalid_event_param);
-    TEST_RUN(test_queue_overflow);
-    TEST_RUN(test_state_name);
+    App_State_Init();
+    for (int i=0;i<8;++i) { TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_INIT_DONE), ERR_OK); }
+    App_State_LatchFault(APP_FAULT_TIME_INIT, ERR_TIMEOUT);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR); /* synchronous even when full */
+    TEST_ASSERT_EQ_INT(s_count, 0);
+    App_State_LatchFault(APP_FAULT_PWM_INIT, ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_FAULT), ERR_OK);
+    for (int i=APP_EVENT_INIT_DONE;i<APP_EVENT_FAULT;++i) {
+        (void)App_State_PostEvent((App_Event_e)i);
+        TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+    }
+    App_State_Init();
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+    TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_TIME_INIT);
+    TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_TIMEOUT);
+}
+
+static void invalid(void)
+{
+    App_State_Init();
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_NONE), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_COUNT), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent((App_Event_e)-1), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_INIT);
+    s_state=(App_State_e)-1;
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+    TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_STATE);
+    TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_INVALID_STATE);
+    s_state=APP_STATE_COUNT;
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_INIT_DONE), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+}
+
+static void queue(void)
+{
+    App_State_Init();
+    step(APP_EVENT_INIT_DONE, APP_STATE_IDLE);
+    /* Repeatedly wrap FIFO indices while consuming in FIFO order. */
+    for (int round=0;round<6;++round) {
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_READY);
+        TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_RUNNING);
+        step(APP_EVENT_STOP_REQUEST, APP_STATE_IDLE);
+    }
+    /* Fill/drain ordinary events repeatedly without STOP resetting queue indices. */
+    for (int round=0;round<3;++round) {
+        for (int i=0;i<7;++i) { TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_INIT_DONE), ERR_OK); }
+        for (int i=0;i<7;++i) { TEST_ASSERT_EQ_INT(App_State_Update(), ERR_INVALID_STATE); }
+        TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_IDLE);
+    }
+    for (int i=0;i<8;++i) { TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_OK); }
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_BUSY);
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK); /* pop one from full */
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_STOP_REQUEST), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST), ERR_BUSY); /* stop wins */
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_IDLE);
+    TEST_ASSERT_EQ_INT(App_State_Update(), ERR_OK); /* stale starts discarded */
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_IDLE);
+    for (int i=0;i<8;++i) { (void)App_State_PostEvent(APP_EVENT_START_REQUEST); }
+    TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_FAULT), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+}
+
+static void matrix(void)
+{
+    /* Exhaust all 5 states x 4 events. Corruption injection is test-only. */
+    const App_State_e states[5][4] = {
+        {APP_STATE_IDLE, APP_STATE_INIT, APP_STATE_INIT, APP_STATE_ERROR},
+        {APP_STATE_IDLE, APP_STATE_READY, APP_STATE_IDLE, APP_STATE_ERROR},
+        {APP_STATE_READY, APP_STATE_RUNNING, APP_STATE_IDLE, APP_STATE_ERROR},
+        {APP_STATE_RUNNING, APP_STATE_RUNNING, APP_STATE_IDLE, APP_STATE_ERROR},
+        {APP_STATE_ERROR, APP_STATE_ERROR, APP_STATE_ERROR, APP_STATE_ERROR}
+    };
+    const ErrorCode_e results[5][4] = {
+        {ERR_OK, ERR_INVALID_STATE, ERR_OK, ERR_OK},
+        {ERR_INVALID_STATE, ERR_OK, ERR_OK, ERR_OK},
+        {ERR_INVALID_STATE, ERR_OK, ERR_OK, ERR_OK},
+        {ERR_INVALID_STATE, ERR_INVALID_STATE, ERR_OK, ERR_OK},
+        {ERR_INVALID_STATE, ERR_INVALID_STATE, ERR_OK, ERR_OK}
+    };
+    for (int st=0; st<APP_STATE_COUNT; ++st) {
+        for (int ev=APP_EVENT_INIT_DONE; ev<APP_EVENT_COUNT; ++ev) {
+            s_state=(App_State_e)st; s_fault=(App_Fault_t){0}; clear_queue(); s_stop_pending=false;
+            ErrorCode_e result=App_State_PostEvent((App_Event_e)ev);
+            if (result==ERR_OK) { result=App_State_Update(); }
+            TEST_ASSERT_EQ_INT(result, results[st][ev-1]);
+            TEST_ASSERT_EQ_INT(App_State_Get(), states[st][ev-1]);
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2) { TEST_ASSERT(false); TEST_SUMMARY(); }
+    if (strcmp(argv[1],"normal")==0) { normal(); }
+    else if (strcmp(argv[1],"fault")==0) { fault(); }
+    else if (strcmp(argv[1],"invalid")==0) { invalid(); }
+    else if (strcmp(argv[1],"queue")==0) { queue(); }
+    else if (strcmp(argv[1],"matrix")==0) { matrix(); }
+    else { TEST_ASSERT(false); }
     TEST_SUMMARY();
 }

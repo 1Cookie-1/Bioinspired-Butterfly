@@ -7,6 +7,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Werror)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
@@ -18,16 +22,49 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common
     ${CMAKE_CURRENT_SOURCE_DIR}/../Application
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Config
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_board
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_gpio
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_pwm
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_time
 )
 
 add_executable(test_error_code test_error_code.c ../Common/error_code.c)
 add_test(NAME test_error_code COMMAND test_error_code)
 
-add_executable(test_app_state test_app_state.c ../Application/app_state.c)
-add_test(NAME test_app_state COMMAND test_app_state)
+add_executable(test_app_state test_app_state.c)
+foreach(scenario normal fault invalid queue matrix)
+    add_test(NAME test_app_state_${scenario} COMMAND test_app_state ${scenario})
+endforeach()
 
 add_executable(test_actuator test_actuator.c ../Modules/actuator/actuator.c)
-add_test(NAME test_actuator COMMAND test_actuator)
+foreach(scenario normal missing init_failure enable_failure target_failure stop_failure fault)
+    add_test(NAME test_actuator_${scenario} COMMAND test_actuator ${scenario})
+endforeach()
 
 add_executable(test_common_time test_common_time.c ../Common/common_time.c)
 add_test(NAME test_common_time COMMAND test_common_time)
+
+add_executable(test_app test_app.c
+    ../Application/app.c ../Application/app_state.c)
+add_test(NAME test_app_init_success COMMAND test_app success)
+foreach(stage board pwm time gpio scheduler state_queue state_transition)
+    add_test(NAME test_app_init_fail_${stage} COMMAND test_app ${stage})
+endforeach()
+add_test(NAME test_app_fault_stop COMMAND test_app fault)
+add_test(NAME test_app_early_fault COMMAND test_app early_fault)
+
+add_executable(test_app_scheduler test_app_scheduler.c
+    ../Application/app_scheduler.c ../Common/common_time.c)
+add_test(NAME test_app_scheduler COMMAND test_app_scheduler)
+
+add_executable(test_bsp_pwm test_bsp_pwm.c ../BSP/bsp_pwm/bsp_pwm.c)
+target_include_directories(test_bsp_pwm BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_bsp_pwm COMMAND test_bsp_pwm)
+
+add_executable(test_common_and_app test_common_and_app.c
+    ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
+    ../Common/common_time.c ../Modules/actuator/actuator.c)
+foreach(scenario normal queue_fault external_fault actuator_fault)
+    add_test(NAME test_common_and_app_${scenario} COMMAND test_common_and_app ${scenario})
+endforeach()

@@ -22,6 +22,11 @@ static void test_wrap(void)
 static void test_large_interval(void)
 {
     TEST_ASSERT_EQ_INT((int)Common_Time_ElapsedMs(0x7FFFFFFFU, 0U), (int)0x7FFFFFFF);
+    TEST_ASSERT(Common_Time_ElapsedMs(UINT32_MAX, 0U) == UINT32_MAX);
+    TEST_ASSERT(Common_Time_ElapsedMs(0U, 1U) == UINT32_MAX);
+    TEST_ASSERT(Common_Time_ElapsedMs(UINT32_MAX, UINT32_MAX) == 0U);
+    TEST_ASSERT(Common_Time_ElapsedMs(0U, 0U) == 0U);
+    TEST_ASSERT(Common_Time_ElapsedMs(0x80000000U, 0U) == 0x80000000U);
 }
 
 int main(void)

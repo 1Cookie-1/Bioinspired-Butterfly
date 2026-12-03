@@ -9,6 +9,8 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
+#include <inttypes.h>
 
 static int g_asserts   = 0;
 static int g_failures  = 0;
@@ -25,11 +27,11 @@ static int g_failures  = 0;
 /** 断言两个整数相等 */
 #define TEST_ASSERT_EQ_INT(a, b) do { \
     ++g_asserts; \
-    long _a = (long)(a); \
-    long _b = (long)(b); \
+    int64_t _a = (int64_t)(a); \
+    int64_t _b = (int64_t)(b); \
     if (_a != _b) { \
         ++g_failures; \
-        printf("FAIL %s:%d: %s == %s  (%ld != %ld)\n", \
+        printf("FAIL %s:%d: %s == %s  (%" PRId64 " != %" PRId64 ")\n", \
                __FILE__, __LINE__, #a, #b, _a, _b); \
     } \
 } while (0)

@@ -7,6 +7,7 @@
 #define BSP_TIME_H
 
 #include "common_types.h"
+#include "error_code.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,9 +15,9 @@ extern "C" {
 
 /**
  * @brief  初始化时间基准。
- *         SysTick 已由 HAL_Init 启动，此函数当前为空实现（预留）。
+ *         SysTick 已由 HAL_Init 启动，当前返回 ERR_OK，不检测实际时钟。
  */
-void BSP_Time_Init(void);
+ErrorCode_e BSP_Time_Init(void);
 
 /**
  * @brief  获取自启动以来的毫秒时间戳。

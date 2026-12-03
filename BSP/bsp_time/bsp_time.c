@@ -5,9 +5,10 @@
 #include "bsp_time.h"
 #include "stm32f1xx_hal.h"
 
-void BSP_Time_Init(void)
+ErrorCode_e BSP_Time_Init(void)
 {
     /* SysTick 已由 HAL_Init 启动，无需额外初始化 */
+    return ERR_OK;
 }
 
 TimeMs_t BSP_Time_GetMs(void)

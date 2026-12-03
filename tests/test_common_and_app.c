@@ -1,0 +1,82 @@
+/* Real application/state/scheduler/time/actuator, fake BSP only. */
+#include "test_framework.h"
+#include "app.h"
+#include "actuator.h"
+#include "bsp_board.h"
+#include "bsp_time.h"
+#include "bsp_gpio.h"
+#include "bsp_pwm.h"
+
+static TimeMs_t now_ms;
+static bool key;
+static int board_calls, pwm_stops, actuator_stops, enables;
+ErrorCode_e Bsp_Board_Init(void) { ++board_calls; return ERR_OK; }
+ErrorCode_e BSP_Time_Init(void) { return ERR_OK; }
+TimeMs_t BSP_Time_GetMs(void) { return now_ms; }
+ErrorCode_e BSP_Gpio_Init(void) { return ERR_OK; }
+bool BSP_Key_IsPressed(void) { return key; }
+void BSP_Led_On(void) {}
+void BSP_Led_Off(void) {}
+ErrorCode_e BSP_Pwm_Init(void) { return ERR_OK; }
+ErrorCode_e BSP_Pwm_Stop(void) { ++pwm_stops; return ERR_OK; }
+static ErrorCode_e driver_init(void *cfg) { (void)cfg; return ERR_OK; }
+static ErrorCode_e driver_enable(void) { ++enables; return ERR_OK; }
+static ErrorCode_e driver_stop(void) { ++actuator_stops; return ERR_OK; }
+
+static void scans(unsigned count)
+{
+    for (unsigned i=0;i<count;++i) { now_ms+=10U; TEST_ASSERT_EQ_INT(App_Loop(),ERR_OK); }
+}
+static void press(void) { key=true; scans(5); }
+static void release(void) { key=false; scans(4); }
+int main(int argc,char **argv)
+{
+    TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
+    TEST_ASSERT_EQ_INT(board_calls,1);
+    Actuator_Driver_t driver={driver_init,driver_enable,driver_stop,NULL};
+    TEST_ASSERT_EQ_INT(Actuator_Register(ACTUATOR_TYPE_MOTOR,&driver),ERR_OK);
+    TEST_ASSERT_EQ_INT(Actuator_Init(ACTUATOR_TYPE_MOTOR,NULL),ERR_OK);
+    if (argc==2 && strcmp(argv[1],"normal")==0) {
+        scans(3);
+        press();
+        TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_READY);
+        TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_INVALID_STATE);
+        release(); press();
+        TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_RUNNING);
+        TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_INVALID_STATE);
+        TEST_ASSERT_EQ_INT(enables,0);
+        release(); press();
+        TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_IDLE);
+        TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
+        TEST_ASSERT_EQ_INT(board_calls,1);
+        TEST_SUMMARY();
+    }
+    /* Explicit permit here is test-only. Production app has no authorization source. */
+    TEST_ASSERT_EQ_INT(Actuator_SetEnableAuthorized(true),ERR_OK);
+    TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_OK);
+    if (argc==2 && strcmp(argv[1],"queue_fault")==0) {
+        for (int i=0;i<8;++i) { TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_INIT_DONE),ERR_OK); }
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST),ERR_BUSY);
+        now_ms+=10U;
+        TEST_ASSERT_EQ_INT(App_Loop(),ERR_INVALID_STATE);
+        TEST_ASSERT_EQ_INT(App_State_GetFault().source,APP_FAULT_STATE);
+    } else if (argc==2 && strcmp(argv[1],"actuator_fault")==0) {
+        TEST_ASSERT_EQ_INT(Actuator_LatchFault(ERR_TIMEOUT),ERR_OK);
+        TEST_ASSERT_EQ_INT(App_Loop(),ERR_TIMEOUT);
+        TEST_ASSERT_EQ_INT(App_State_GetFault().source,APP_FAULT_ACTUATOR);
+    } else {
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_FAULT),ERR_OK);
+        TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_ERROR);
+        TEST_ASSERT_EQ_INT(App_Loop(),ERR_HW_FAULT);
+        TEST_ASSERT_EQ_INT(App_State_GetFault().source,APP_FAULT_EXTERNAL);
+    }
+    TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_ERROR);
+    TEST_ASSERT_EQ_INT(pwm_stops,1);
+    TEST_ASSERT_EQ_INT(actuator_stops, (argc==2 && strcmp(argv[1],"actuator_fault")==0) ? 2 : 1);
+    TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(Actuator_SetEnableAuthorized(true),ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(Actuator_GetFault(),App_State_GetFault().code);
+    App_State_Init();
+    TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_ERROR);
+    TEST_SUMMARY();
+}

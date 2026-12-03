@@ -1,36 +1,80 @@
-/**
- * @file    app.c
- * @brief   整机应用层实现：组装 BSP、状态机与调度器。
- */
+/** Application assembly and fault boundary; main-loop context only. */
 #include "app.h"
-#include "app_state.h"
 #include "app_scheduler.h"
+#include "bsp_board.h"
 #include "bsp_gpio.h"
 #include "bsp_time.h"
 #include "bsp_pwm.h"
+#include "actuator.h"
+#include <stdbool.h>
 
-void App_Init(void)
+static bool s_init_started;
+static bool s_ready;
+static ErrorCode_e s_stop_error;
+
+void App_Fault_Handler(App_FaultSource_e source, ErrorCode_e reason)
 {
-    /* 底层外设（时钟、GPIO、TIM3 等）已由 main.c 的 CubeMX 初始化完成 */
-    BSP_Time_Init();
-    BSP_Gpio_Init();
-    BSP_Pwm_Init();   /* 确保 PWM 通道停止，执行器安全关闭 */
+    ErrorCode_e result;
+    s_ready = false;
+    App_State_LatchFault(source, reason); /* Preserve cause before stopping outputs. */
+    result = Actuator_LatchFault(App_State_GetFault().code);
+    if (s_stop_error == ERR_OK) { s_stop_error = result; }
+    /* BSP checks readiness; attempt PWM stop even when driver stop fails. */
+    result = BSP_Pwm_Stop();
+    if (s_stop_error == ERR_OK) { s_stop_error = result; }
+}
 
+ErrorCode_e App_GetStopError(void) { return s_stop_error; }
+
+static ErrorCode_e init_failed(App_FaultSource_e source, ErrorCode_e reason)
+{
+    App_Fault_Handler(source, reason);
+    return App_State_GetFault().code;
+}
+
+ErrorCode_e App_Init(void)
+{
+    ErrorCode_e result;
+    if (App_State_Get() == APP_STATE_ERROR) {
+        return init_failed(App_State_GetFault().source, App_State_GetFault().code);
+    }
+    if (s_init_started) { return s_ready ? ERR_OK : ERR_INVALID_STATE; }
+    s_init_started = true;
     App_State_Init();
-    App_Scheduler_Init();
 
-    /* 初始化完成，进入 IDLE；不启动执行器 */
-    (void)App_State_PostEvent(APP_EVENT_INIT_DONE);
+    result = Bsp_Board_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_BOARD_INIT, result); }
+    /* Board stopped PWM. Verify outputs before software dependencies. */
+    result = BSP_Pwm_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_PWM_INIT, result); }
+    result = BSP_Time_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
+    result = BSP_Gpio_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_GPIO_INIT, result); }
+    result = App_Scheduler_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_SCHEDULER_INIT, result); }
+    result = App_State_PostEvent(APP_EVENT_INIT_DONE);
+    if (result == ERR_OK) { result = App_State_Update(); }
+    if (result != ERR_OK) { return init_failed(APP_FAULT_STATE, result); }
+    s_ready = true;
+    return ERR_OK;
 }
 
-void App_Loop(void)
+ErrorCode_e App_Loop(void)
 {
-    App_Scheduler_Run();
-}
-
-void App_Fault_Handler(void)
-{
-    /* 故障处理：立即停止执行器，进入 ERROR 状态 */
-    (void)BSP_Pwm_Stop();
-    (void)App_State_PostEvent(APP_EVENT_FAULT);
+    ErrorCode_e result;
+    if (App_State_Get() == APP_STATE_ERROR) {
+        return init_failed(App_State_GetFault().source, App_State_GetFault().code);
+    }
+    if (!s_ready) { return ERR_INVALID_STATE; }
+    if (Actuator_GetFault() != ERR_OK) {
+        return init_failed(APP_FAULT_ACTUATOR, Actuator_GetFault());
+    }
+    result = App_Scheduler_Run();
+    if (result != ERR_OK) {
+        App_Fault_Handler(APP_FAULT_SCHEDULER, result);
+    } else if (App_State_Get() == APP_STATE_ERROR) {
+        return init_failed(App_State_GetFault().source, App_State_GetFault().code);
+    }
+    return result;
 }

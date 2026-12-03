@@ -18,8 +18,8 @@ extern "C" {
 typedef enum {
     APP_STATE_INIT    = 0,   /**< 初始化 */
     APP_STATE_IDLE    = 1,   /**< 待机（执行器安全关闭） */
-    APP_STATE_READY   = 2,   /**< 就绪（已布防，未动作） */
-    APP_STATE_RUNNING = 3,   /**< 运行（执行扑翼动作） */
+    APP_STATE_READY   = 2,   /**< 软件演示状态，不代表执行器授权 */
+    APP_STATE_RUNNING = 3,   /**< 软件演示状态，不代表实际动作 */
     APP_STATE_ERROR   = 4,   /**< 故障 */
     APP_STATE_COUNT   = 5
 } App_State_e;
@@ -34,15 +34,42 @@ typedef enum {
     APP_EVENT_COUNT         = 5
 } App_Event_e;
 
+/** 首个故障的来源与原始错误码；仅系统复位清除。 */
+typedef enum {
+    APP_FAULT_NONE = 0,
+    APP_FAULT_BOARD_INIT,
+    APP_FAULT_TIME_INIT,
+    APP_FAULT_GPIO_INIT,
+    APP_FAULT_PWM_INIT,
+    APP_FAULT_SCHEDULER_INIT,
+    APP_FAULT_STATE,
+    APP_FAULT_SCHEDULER,
+    APP_FAULT_ACTUATOR,
+    APP_FAULT_EXTERNAL,
+    APP_FAULT_COUNT
+} App_FaultSource_e;
+
+typedef struct {
+    App_FaultSource_e source;
+    ErrorCode_e code;
+} App_Fault_t;
+
+/** 同步锁存故障、清空普通队列；保留首因，不依赖队列容量。 */
+void App_State_LatchFault(App_FaultSource_e source, ErrorCode_e code);
+App_Fault_t App_State_GetFault(void);
+
 /**
- * @brief  初始化状态机（进入 INIT，清空事件队列）。
+ * @brief  冷启动初始化；重复调用不改变状态或故障。仅 MCU 复位可恢复。
  */
 void App_State_Init(void);
 
 /**
  * @brief  投递一个事件到队列。
  * @param  event 事件。
- * @return ERR_OK 成功；ERR_INVALID_PARAM 事件非法；ERR_BUSY 队列满。
+ * @return ERR_OK 成功；ERR_INVALID_PARAM 事件非法；ERR_BUSY 队列满/停止待处理；
+ *         ERR_INVALID_STATE 故障锁存或状态非法。
+ * @note FAULT 同步锁存；STOP 使用独立优先标志并清空旧事件，均不受队列满影响。
+ *       仅主循环上下文使用，非 ISR/多线程队列。
  */
 ErrorCode_e App_State_PostEvent(App_Event_e event);
 
@@ -53,7 +80,7 @@ ErrorCode_e App_State_PostEvent(App_Event_e event);
 App_State_e App_State_Get(void);
 
 /**
- * @brief  处理队列中的一个事件（若存在），执行状态迁移。
+ * @brief  优先处理停止，否则处理队列中的一个事件；ERROR 不再处理普通事件。
  * @return ERR_OK 成功（含无事件）；ERR_INVALID_STATE 非法迁移（事件被丢弃）。
  */
 ErrorCode_e App_State_Update(void);
