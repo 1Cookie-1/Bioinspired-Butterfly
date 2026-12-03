@@ -1,83 +1,79 @@
+/**
+ * @file    actuator.c
+ * @brief   通用执行器接口实现：静态注册表 + 分发。
+ * @note    不依赖 HAL，可用于 PC 端单元测试；不使用动态内存。
+ */
 #include "actuator.h"
+#include <stddef.h>
 
-static ErrorCode_t Actuator_Fail(Actuator_t *actuator, ErrorCode_t error)
+/* 按类型索引的驱动注册表，静态存储，未注册项为 NULL */
+static const Actuator_Driver_t *s_drivers[ACTUATOR_TYPE_COUNT];
+
+/** 校验类型并返回对应驱动指针；非法/未注册返回 NULL */
+static const Actuator_Driver_t *driver_of(Actuator_Type_e type)
 {
-    actuator->state = ACTUATOR_FAULT;
-    (void)actuator->ops->stop(actuator->context);
-    return error;
+    if (type <= ACTUATOR_TYPE_NONE || type >= ACTUATOR_TYPE_COUNT) {
+        return NULL;
+    }
+    return s_drivers[type];
 }
 
-ErrorCode_t Actuator_Init(Actuator_t *actuator, const ActuatorOps_t *ops, void *context)
+ErrorCode_e Actuator_Register(Actuator_Type_e type, const Actuator_Driver_t *driver)
 {
-    if (actuator == NULL || ops == NULL || ops->init == NULL ||
-        ops->enable == NULL || ops->stop == NULL || ops->set_target == NULL) {
-        return ERROR_INVALID_ARGUMENT;
+    if (type <= ACTUATOR_TYPE_NONE || type >= ACTUATOR_TYPE_COUNT) {
+        return ERR_INVALID_PARAM;
     }
-    if (actuator->ops != NULL || actuator->state != ACTUATOR_UNINITIALIZED) {
-        return ERROR_INVALID_STATE;
+    if (driver == NULL) {
+        return ERR_NULL_PTR;
     }
-    actuator->ops = ops;
-    actuator->context = context;
-    ErrorCode_t result = ops->init(context);
-    if (result != ERROR_NONE) {
-        return Actuator_Fail(actuator, result);
-    }
-    result = ops->stop(context);
-    if (result != ERROR_NONE) {
-        actuator->state = ACTUATOR_FAULT;
-        return result;
-    }
-    actuator->state = ACTUATOR_DISABLED;
-    return ERROR_NONE;
+    s_drivers[type] = driver;
+    return ERR_OK;
 }
 
-ErrorCode_t Actuator_Enable(Actuator_t *actuator, bool authorized)
+ErrorCode_e Actuator_Init(Actuator_Type_e type, void *cfg)
 {
-    if (actuator == NULL) {
-        return ERROR_INVALID_ARGUMENT;
+    const Actuator_Driver_t *d = driver_of(type);
+    if (d == NULL) {
+        return ERR_NOT_FOUND;
     }
-    if (actuator->ops == NULL || actuator->state != ACTUATOR_DISABLED) {
-        return ERROR_INVALID_STATE;
+    if (d->init == NULL) {
+        return ERR_NOT_SUPPORTED;
     }
-    if (!authorized) {
-        return ERROR_NOT_READY;
-    }
-    ErrorCode_t result = actuator->ops->enable(actuator->context);
-    if (result != ERROR_NONE) {
-        return Actuator_Fail(actuator, result);
-    }
-    actuator->state = ACTUATOR_ENABLED;
-    return ERROR_NONE;
+    return d->init(cfg);
 }
 
-ErrorCode_t Actuator_Stop(Actuator_t *actuator)
+ErrorCode_e Actuator_Enable(Actuator_Type_e type)
 {
-    if (actuator == NULL) {
-        return ERROR_INVALID_ARGUMENT;
+    const Actuator_Driver_t *d = driver_of(type);
+    if (d == NULL) {
+        return ERR_NOT_FOUND;
     }
-    if (actuator->ops == NULL) {
-        return ERROR_INVALID_STATE;
+    if (d->enable == NULL) {
+        return ERR_NOT_SUPPORTED;
     }
-    ErrorCode_t result = actuator->ops->stop(actuator->context);
-    if (result != ERROR_NONE) {
-        actuator->state = ACTUATOR_FAULT;
-    } else if (actuator->state != ACTUATOR_FAULT) {
-        actuator->state = ACTUATOR_DISABLED;
-    }
-    return result;
+    return d->enable();
 }
 
-ErrorCode_t Actuator_SetTarget(Actuator_t *actuator, const void *target, size_t size)
+ErrorCode_e Actuator_Stop(Actuator_Type_e type)
 {
-    if (actuator == NULL || target == NULL || size == 0U) {
-        return ERROR_INVALID_ARGUMENT;
+    const Actuator_Driver_t *d = driver_of(type);
+    if (d == NULL) {
+        return ERR_NOT_FOUND;
     }
-    if (actuator->ops == NULL || actuator->state != ACTUATOR_ENABLED) {
-        return ERROR_INVALID_STATE;
+    if (d->stop == NULL) {
+        return ERR_NOT_SUPPORTED;
     }
-    ErrorCode_t result = actuator->ops->set_target(actuator->context, target, size);
-    if (result != ERROR_NONE) {
-        return Actuator_Fail(actuator, result);
+    return d->stop();
+}
+
+ErrorCode_e Actuator_SetTarget(Actuator_Type_e type, int32_t target)
+{
+    const Actuator_Driver_t *d = driver_of(type);
+    if (d == NULL) {
+        return ERR_NOT_FOUND;
     }
-    return ERROR_NONE;
+    if (d->set_target == NULL) {
+        return ERR_NOT_SUPPORTED;
+    }
+    return d->set_target(target);
 }

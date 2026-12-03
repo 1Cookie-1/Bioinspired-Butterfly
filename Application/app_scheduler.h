@@ -1,19 +1,28 @@
-#ifndef BUTTERFLY_APP_SCHEDULER_H
-#define BUTTERFLY_APP_SCHEDULER_H
-
-#include "common_types.h"
-
-typedef struct {
-    TimeMs_t last_update_ms;
-} App_Scheduler_t;
-
-/** 初始化单个状态检查节拍；now 为毫秒时间，NULL 无操作。 */
-void App_Scheduler_Init(App_Scheduler_t *scheduler, TimeMs_t now);
-
-/** 到期返回 true 并更新时间；NULL 返回 false。
- * 允许计数回绕，调用间隔须小于 2^32 ms。
- * 延迟时只执行一次，不积压补跑任务；不阻塞、不分配内存。
+/**
+ * @file    app_scheduler.h
+ * @brief   裸机 Super Loop 调度器接口。
+ *          按固定周期调度状态机、按键扫描与 LED 刷新。
  */
-bool App_Scheduler_Poll(App_Scheduler_t *scheduler, TimeMs_t now);
+#ifndef APP_SCHEDULER_H
+#define APP_SCHEDULER_H
 
+#include "error_code.h"
+
+#ifdef __cplusplus
+extern "C" {
 #endif
+
+/** @brief 初始化调度器（记录各任务起始时间） */
+void App_Scheduler_Init(void);
+
+/**
+ * @brief  执行一次调度（在主循环中反复调用）。
+ * @return ERR_OK。
+ */
+ErrorCode_e App_Scheduler_Run(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APP_SCHEDULER_H */

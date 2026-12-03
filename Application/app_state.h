@@ -1,40 +1,72 @@
-#ifndef BUTTERFLY_APP_STATE_H
-#define BUTTERFLY_APP_STATE_H
+/**
+ * @file    app_state.h
+ * @brief   整机状态机接口。
+ *          状态：INIT -> IDLE -> READY -> RUNNING -> IDLE（停止回安全待机），
+ *          异常进入 ERROR（锁存，仅复位可清除）。
+ *          本模块为纯逻辑（不依赖 HAL/BSP），可用于 PC 端单元测试。
+ */
+#ifndef APP_STATE_H
+#define APP_STATE_H
 
-#include "common_types.h"
 #include "error_code.h"
 
-typedef enum {
-    APP_STATE_INIT = 0,
-    APP_STATE_IDLE,
-    APP_STATE_READY,
-    APP_STATE_RUNNING,
-    APP_STATE_ERROR
-} App_State_t;
-
-typedef enum {
-    APP_EVENT_INITIALIZED = 0,
-    APP_EVENT_PREPARE,
-    APP_EVENT_START,
-    APP_EVENT_STOP,
-    APP_EVENT_TICK,
-    APP_EVENT_FAULT
-} App_StateEvent_t;
-
-typedef struct {
-    App_State_t state;
-} App_StateMachine_t;
-
-/** 初始化调用者持有的状态机；NULL 无操作。不操作任何硬件。 */
-void App_State_Init(App_StateMachine_t *machine);
-
-/** 按事件推进状态机，返回统一错误码。
- * execution_permitted 必须由未来的硬件就绪与启动授权共同决定。
- * 只有显式 START 事件可进入 RUNNING；许可丢失退回 IDLE。
- * FAULT 和非法状态锁存 ERROR，ERROR 只能在系统复位后重新初始化。
- */
-ErrorCode_t App_State_Update(App_StateMachine_t *machine,
-                            App_StateEvent_t event,
-                            bool execution_permitted);
-
+#ifdef __cplusplus
+extern "C" {
 #endif
+
+/** 整机状态 */
+typedef enum {
+    APP_STATE_INIT    = 0,   /**< 初始化 */
+    APP_STATE_IDLE    = 1,   /**< 待机（执行器安全关闭） */
+    APP_STATE_READY   = 2,   /**< 就绪（已布防，未动作） */
+    APP_STATE_RUNNING = 3,   /**< 运行（执行扑翼动作） */
+    APP_STATE_ERROR   = 4,   /**< 故障 */
+    APP_STATE_COUNT   = 5
+} App_State_e;
+
+/** 状态机事件 */
+typedef enum {
+    APP_EVENT_NONE          = 0,
+    APP_EVENT_INIT_DONE     = 1,   /**< 初始化完成 */
+    APP_EVENT_START_REQUEST = 2,   /**< 启动请求 */
+    APP_EVENT_STOP_REQUEST  = 3,   /**< 停止请求 */
+    APP_EVENT_FAULT         = 4,   /**< 故障发生 */
+    APP_EVENT_COUNT         = 5
+} App_Event_e;
+
+/**
+ * @brief  初始化状态机（进入 INIT，清空事件队列）。
+ */
+void App_State_Init(void);
+
+/**
+ * @brief  投递一个事件到队列。
+ * @param  event 事件。
+ * @return ERR_OK 成功；ERR_INVALID_PARAM 事件非法；ERR_BUSY 队列满。
+ */
+ErrorCode_e App_State_PostEvent(App_Event_e event);
+
+/**
+ * @brief  获取当前状态。
+ * @return 当前状态。
+ */
+App_State_e App_State_Get(void);
+
+/**
+ * @brief  处理队列中的一个事件（若存在），执行状态迁移。
+ * @return ERR_OK 成功（含无事件）；ERR_INVALID_STATE 非法迁移（事件被丢弃）。
+ */
+ErrorCode_e App_State_Update(void);
+
+/**
+ * @brief  获取状态名称字符串。
+ * @param  state 状态。
+ * @return 状态名（不可修改，恒非空）。
+ */
+const char *App_State_Name(App_State_e state);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* APP_STATE_H */

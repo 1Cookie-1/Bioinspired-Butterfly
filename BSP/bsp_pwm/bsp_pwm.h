@@ -1,13 +1,59 @@
-#ifndef BUTTERFLY_BSP_PWM_H
-#define BUTTERFLY_BSP_PWM_H
+/**
+ * @file    bsp_pwm.h
+ * @brief   PWM 板级接口：封装 TIM3 四通道 PWM。
+ *          上层模块通过本接口操作 PWM，禁止直接调用 HAL_TIM_PWM_*。
+ *
+ * @warning 当前 TIM3 周期/预分频为 CubeMX 工程配置，并非最终舵机/执行器
+ *          参数；具体脉宽与角度的映射在硬件确认后于上层模块实现。
+ */
+#ifndef BSP_PWM_H
+#define BSP_PWM_H
 
 #include "error_code.h"
+#include <stdint.h>
 
-/** 关闭当前配置的 TIM3 四路 PWM 并清零比较值。
- * 可重复调用；外设时钟未开启时无需操作。返回关闭结果。
- * 仅保证软件关闭 PWM；外部驱动的物理安全状态仍须硬件验证。
- * 第一阶段不提供 PWM 启动接口，也不认定 TIM3 用于舵机。
- */
-ErrorCode_t Bsp_Pwm_DisableAll(void);
-
+#ifdef __cplusplus
+extern "C" {
 #endif
+
+/** PWM 通道编号 */
+typedef enum {
+    BSP_PWM_CH1 = 0,
+    BSP_PWM_CH2 = 1,
+    BSP_PWM_CH3 = 2,
+    BSP_PWM_CH4 = 3,
+    BSP_PWM_CH_COUNT = 4
+} Bsp_Pwm_Channel_e;
+
+/**
+ * @brief  初始化 PWM，并确保所有通道处于停止（安全关闭）状态。
+ *         定时器配置已由 CubeMX MX_TIM3_Init 完成。
+ * @return ERR_OK 成功。
+ */
+ErrorCode_e BSP_Pwm_Init(void);
+
+/**
+ * @brief  启动所有 PWM 通道输出。
+ * @return ERR_OK 成功；ERR_HW_FAULT 底层启动失败。
+ */
+ErrorCode_e BSP_Pwm_Start(void);
+
+/**
+ * @brief  停止所有 PWM 通道输出（执行器安全关闭）。
+ * @return ERR_OK 成功；ERR_HW_FAULT 底层停止失败。
+ */
+ErrorCode_e BSP_Pwm_Stop(void);
+
+/**
+ * @brief  设置某通道的比较值（脉宽，单位：定时器计数）。
+ * @param  channel 通道。
+ * @param  pulse   比较值（0 ~ 周期值，见 hardware_config.h）。
+ * @return ERR_OK 成功；ERR_INVALID_PARAM 参数非法。
+ */
+ErrorCode_e BSP_Pwm_SetPulse(Bsp_Pwm_Channel_e channel, uint32_t pulse);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BSP_PWM_H */

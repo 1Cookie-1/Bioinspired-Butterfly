@@ -1,9 +1,37 @@
-#ifndef BUTTERFLY_BSP_TIME_H
-#define BUTTERFLY_BSP_TIME_H
+/**
+ * @file    bsp_time.h
+ * @brief   时间板级接口：毫秒时间基准。
+ *          上层模块通过本接口获取时间，禁止直接调用 HAL_GetTick/HAL_Delay。
+ */
+#ifndef BSP_TIME_H
+#define BSP_TIME_H
 
 #include "common_types.h"
 
-/** 获取启动后的毫秒计数，约 49.7 天回绕。仅在 BSP 初始化后使用。 */
-TimeMs_t Bsp_Time_NowMs(void);
-
+#ifdef __cplusplus
+extern "C" {
 #endif
+
+/**
+ * @brief  初始化时间基准。
+ *         SysTick 已由 HAL_Init 启动，此函数当前为空实现（预留）。
+ */
+void BSP_Time_Init(void);
+
+/**
+ * @brief  获取自启动以来的毫秒时间戳。
+ * @return 毫秒计数值（uint32 回绕周期约 49.7 天）。
+ */
+TimeMs_t BSP_Time_GetMs(void);
+
+/**
+ * @brief  阻塞延时。
+ * @param  ms 延时毫秒数。
+ */
+void BSP_Time_DelayMs(TimeMs_t ms);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BSP_TIME_H */

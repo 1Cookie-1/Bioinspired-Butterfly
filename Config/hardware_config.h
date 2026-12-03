@@ -1,25 +1,58 @@
-#ifndef BUTTERFLY_HARDWARE_CONFIG_H
-#define BUTTERFLY_HARDWARE_CONFIG_H
+/**
+ * @file    hardware_config.h
+ * @brief   硬件资源集中管理。
+ *          将当前 CubeMX 工程中的引脚与外设参数集中于此，
+ *          便于上层（BSP）统一引用，避免散落各处。
+ *
+ * @warning 以下所有内容均为【当前 CubeMX 工程配置】，并非最终硬件分配！
+ *          具体引脚、电平、外设参数必须等待实物与电路资料确认后再定。
+ *          在确认之前，禁止将本文件中的值认定为最终方案。
+ */
+#ifndef HARDWARE_CONFIG_H
+#define HARDWARE_CONFIG_H
 
-/* 当前 CubeMX 配置记录；这些信息不等于已完成实物核验。 */
-#define HARDWARE_MCU_NAME "STM32F103C8T6"
-#define HARDWARE_FLASH_BYTES (64U * 1024U)
-#define HARDWARE_SRAM_BYTES (20U * 1024U)
-#define HARDWARE_CURRENT_HSE_HZ 8000000U
-#define HARDWARE_TARGET_SYSCLK_HZ 72000000U
-#define HARDWARE_RESOURCES_CONFIRMED 0
+#include "stm32f1xx_hal.h"
 
-/* 只记录已有映射，不赋予电机、舵机、传感器等最终用途。 */
-#define HARDWARE_CURRENT_LED_PIN "PC13"
-#define HARDWARE_CURRENT_KEY_PIN "PB15"
-#define HARDWARE_CURRENT_TIM3_CH1_PIN "PA6"
-#define HARDWARE_CURRENT_TIM3_CH2_PIN "PA7"
-#define HARDWARE_CURRENT_TIM3_CH3_PIN "PB0"
-#define HARDWARE_CURRENT_TIM3_CH4_PIN "PB1"
-#define HARDWARE_CURRENT_USART1_TX_PIN "PA9"
-#define HARDWARE_CURRENT_USART1_RX_PIN "PA10"
-#define HARDWARE_CURRENT_I2C1_SCL_PIN "PB6"
-#define HARDWARE_CURRENT_I2C1_SDA_PIN "PB7"
+/* ============================================================
+ * 时钟
+ * 当前 CubeMX 配置：外部 HSE = 8 MHz，PLL ×9 -> SYSCLK 72 MHz。
+ * 晶振实际频率/旁路方式待实物确认。
+ * ============================================================ */
+#define HW_HSE_VALUE_HZ     (8000000U)
 
-/* 不定义执行器型号、有效电平、脉宽、角度、ADC 通道或控制参数。 */
-#endif
+/* ============================================================
+ * LED（状态指示灯）
+ * 当前 CubeMX 配置：PC13，输出。
+ * 有效电平待确认（常见蓝板 PC13 低电平点亮）。
+ * ============================================================ */
+#define HW_LED_PORT         GPIOC
+#define HW_LED_PIN          GPIO_PIN_13
+/** 点亮 LED 时写入的电平（待确认） */
+#define HW_LED_ON_LEVEL     GPIO_PIN_RESET
+
+/* ============================================================
+ * 按键
+ * 当前 CubeMX 配置：PB15，输入，无上下拉。
+ * 按下有效电平待确认。
+ * ============================================================ */
+#define HW_KEY_PORT         GPIOB
+#define HW_KEY_PIN          GPIO_PIN_15
+/** 按键“按下”时读到的电平（待确认） */
+#define HW_KEY_PRESS_LEVEL  GPIO_PIN_SET
+
+/* ============================================================
+ * TIM3 PWM（四通道，当前 CubeMX 配置）
+ * PA6=CH1, PA7=CH2, PB0=CH3, PB1=CH4。
+ * 周期 19999 / 预分频 71：待最终舵机/执行器方案确认。
+ * ============================================================ */
+#define HW_PWM_TIM_PERIOD       (19999U)
+#define HW_PWM_TIM_PRESCALER    (71U)
+#define HW_PWM_CHANNEL_COUNT    (4U)
+
+/* ============================================================
+ * 通信外设参数（参考值，待确认）
+ * ============================================================ */
+#define HW_UART_BAUDRATE        (115200U)
+#define HW_I2C_CLOCK_HZ         (100000U)
+
+#endif /* HARDWARE_CONFIG_H */

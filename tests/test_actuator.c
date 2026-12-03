@@ -1,125 +1,99 @@
-#include <assert.h>
-
+/**
+ * @file    test_actuator.c
+ * @brief   Modules/actuator 通用执行器接口的 PC 端单元测试。
+ */
+#include "test_framework.h"
 #include "actuator.h"
+#include <stddef.h>
 
-typedef struct {
-    unsigned init_count;
-    unsigned enable_count;
-    unsigned stop_count;
-    unsigned target_count;
-    ErrorCode_t fail_on;
-    bool stop_fails;
-    bool target_fails;
-} FakeDriver_t;
+/* ---- 测试用假驱动 ---- */
+static int g_init_calls  = 0;
+static int g_enable_calls = 0;
+static int g_stop_calls  = 0;
+static int g_target_calls = 0;
+static int32_t g_last_target = 0;
 
-static ErrorCode_t fake_init(void *context)
+static ErrorCode_e fake_init(void *cfg)
 {
-    FakeDriver_t *driver = context;
-    ++driver->init_count;
-    return driver->fail_on == ERROR_NOT_READY ? ERROR_NOT_READY : ERROR_NONE;
+    (void)cfg;
+    ++g_init_calls;
+    return ERR_OK;
+}
+static ErrorCode_e fake_enable(void) { ++g_enable_calls; return ERR_OK; }
+static ErrorCode_e fake_stop(void)    { ++g_stop_calls;  return ERR_OK; }
+static ErrorCode_e fake_set_target(int32_t target)
+{
+    ++g_target_calls;
+    g_last_target = target;
+    return ERR_OK;
 }
 
-static ErrorCode_t fake_enable(void *context)
+static void reset_fake(void)
 {
-    FakeDriver_t *driver = context;
-    ++driver->enable_count;
-    return driver->fail_on == ERROR_HARDWARE ? ERROR_HARDWARE : ERROR_NONE;
+    g_init_calls = 0;
+    g_enable_calls = 0;
+    g_stop_calls = 0;
+    g_target_calls = 0;
+    g_last_target = 0;
 }
 
-static ErrorCode_t fake_stop(void *context)
+static void test_register_validation(void)
 {
-    FakeDriver_t *driver = context;
-    ++driver->stop_count;
-    return driver->stop_fails ? ERROR_HARDWARE : ERROR_NONE;
+    Actuator_Driver_t d;
+    d.init = fake_init; d.enable = fake_enable;
+    d.stop = fake_stop; d.set_target = fake_set_target;
+
+    TEST_ASSERT_EQ_INT((int)Actuator_Register(ACTUATOR_TYPE_NONE, &d), (int)ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT((int)Actuator_Register((Actuator_Type_e)(ACTUATOR_TYPE_COUNT + 1), &d),
+                       (int)ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT((int)Actuator_Register(ACTUATOR_TYPE_MOTOR, NULL), (int)ERR_NULL_PTR);
+    TEST_ASSERT_EQ_INT((int)Actuator_Register(ACTUATOR_TYPE_MOTOR, &d), (int)ERR_OK);
 }
 
-static ErrorCode_t fake_set_target(void *context, const void *target, size_t size)
+static void test_unregistered_not_found(void)
 {
-    FakeDriver_t *driver = context;
-    assert(target != NULL);
-    assert(size > 0U);
-    ++driver->target_count;
-    return driver->target_fails ? ERROR_HARDWARE : ERROR_NONE;
+    TEST_ASSERT_EQ_INT((int)Actuator_Init(ACTUATOR_TYPE_SERVO, NULL), (int)ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT((int)Actuator_Enable(ACTUATOR_TYPE_SERVO), (int)ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT((int)Actuator_Stop(ACTUATOR_TYPE_SERVO), (int)ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT((int)Actuator_SetTarget(ACTUATOR_TYPE_SERVO, 10), (int)ERR_NOT_FOUND);
 }
 
-static const ActuatorOps_t fake_ops = {
-    fake_init, fake_enable, fake_stop, fake_set_target
-};
-
-static void test_lifecycle_and_authorization(void)
+static void test_dispatch(void)
 {
-    FakeDriver_t driver = {0U};
-    Actuator_t actuator = {0};
-    int target = 12;
+    Actuator_Driver_t d;
+    d.init = fake_init; d.enable = fake_enable;
+    d.stop = fake_stop; d.set_target = fake_set_target;
 
-    assert(Actuator_Init(NULL, &fake_ops, &driver) == ERROR_INVALID_ARGUMENT);
-    ActuatorOps_t incomplete_ops = fake_ops;
-    incomplete_ops.stop = NULL;
-    assert(Actuator_Init(&actuator, &incomplete_ops, &driver) == ERROR_INVALID_ARGUMENT);
-    assert(driver.init_count == 0U);
-    assert(Actuator_Init(&actuator, &fake_ops, &driver) == ERROR_NONE);
-    assert(driver.init_count == 1U && driver.stop_count == 1U);
-    assert(actuator.state == ACTUATOR_DISABLED);
-    assert(Actuator_Init(&actuator, &fake_ops, &driver) == ERROR_INVALID_STATE);
-    assert(Actuator_Enable(&actuator, false) == ERROR_NOT_READY);
-    assert(driver.enable_count == 0U);
-    assert(Actuator_SetTarget(&actuator, &target, sizeof(target)) == ERROR_INVALID_STATE);
-    assert(Actuator_SetTarget(&actuator, NULL, sizeof(target)) == ERROR_INVALID_ARGUMENT);
-    assert(Actuator_SetTarget(&actuator, &target, 0U) == ERROR_INVALID_ARGUMENT);
-    assert(Actuator_Enable(&actuator, true) == ERROR_NONE);
-    assert(Actuator_SetTarget(&actuator, &target, sizeof(target)) == ERROR_NONE);
-    assert(driver.target_count == 1U);
-    assert(Actuator_Stop(&actuator) == ERROR_NONE);
-    assert(Actuator_Stop(&actuator) == ERROR_NONE);
-    assert(actuator.state == ACTUATOR_DISABLED);
+    reset_fake();
+    Actuator_Register(ACTUATOR_TYPE_MOTOR, &d);
+
+    TEST_ASSERT_EQ_INT((int)Actuator_Init(ACTUATOR_TYPE_MOTOR, NULL), (int)ERR_OK);
+    TEST_ASSERT_EQ_INT((int)Actuator_Enable(ACTUATOR_TYPE_MOTOR), (int)ERR_OK);
+    TEST_ASSERT_EQ_INT((int)Actuator_SetTarget(ACTUATOR_TYPE_MOTOR, 1234), (int)ERR_OK);
+    TEST_ASSERT_EQ_INT((int)Actuator_Stop(ACTUATOR_TYPE_MOTOR), (int)ERR_OK);
+
+    TEST_ASSERT_EQ_INT(g_init_calls, 1);
+    TEST_ASSERT_EQ_INT(g_enable_calls, 1);
+    TEST_ASSERT_EQ_INT(g_stop_calls, 1);
+    TEST_ASSERT_EQ_INT(g_target_calls, 1);
+    TEST_ASSERT_EQ_INT((int)g_last_target, 1234);
 }
 
-static void test_driver_fault_is_latched(void)
+static void test_missing_function_not_supported(void)
 {
-    FakeDriver_t driver = {0U};
-    Actuator_t actuator = {0};
-    int target = 1;
+    Actuator_Driver_t d;
+    d.init = NULL; d.enable = NULL; d.stop = NULL; d.set_target = NULL;
+    Actuator_Register(ACTUATOR_TYPE_MOTOR, &d);
 
-    assert(Actuator_Init(&actuator, &fake_ops, &driver) == ERROR_NONE);
-    driver.fail_on = ERROR_HARDWARE;
-    assert(Actuator_Enable(&actuator, true) == ERROR_HARDWARE);
-    assert(actuator.state == ACTUATOR_FAULT);
-    assert(driver.stop_count == 2U);
-    assert(Actuator_Enable(&actuator, true) == ERROR_INVALID_STATE);
-    assert(Actuator_SetTarget(&actuator, &target, sizeof(target)) == ERROR_INVALID_STATE);
-    assert(Actuator_Stop(&actuator) == ERROR_NONE);
-    assert(actuator.state == ACTUATOR_FAULT);
-
-    FakeDriver_t init_driver = {.fail_on = ERROR_NOT_READY};
-    Actuator_t init_failure = {0};
-    assert(Actuator_Init(&init_failure, &fake_ops, &init_driver) == ERROR_NOT_READY);
-    assert(init_failure.state == ACTUATOR_FAULT);
-    assert(init_driver.stop_count == 1U);
-}
-
-static void test_target_and_stop_failure(void)
-{
-    FakeDriver_t driver = {0};
-    Actuator_t actuator = {0};
-    int target = 42;
-
-    assert(Actuator_Init(&actuator, &fake_ops, &driver) == ERROR_NONE);
-    assert(Actuator_Enable(&actuator, true) == ERROR_NONE);
-    driver.target_fails = true;
-    assert(Actuator_SetTarget(&actuator, &target, sizeof(target)) == ERROR_HARDWARE);
-    assert(actuator.state == ACTUATOR_FAULT);
-    assert(driver.stop_count == 2U);
-    driver.stop_fails = true;
-    assert(Actuator_Stop(&actuator) == ERROR_HARDWARE);
-    driver.stop_fails = false;
-    assert(Actuator_Stop(&actuator) == ERROR_NONE);
-    assert(actuator.state == ACTUATOR_FAULT);
+    TEST_ASSERT_EQ_INT((int)Actuator_Init(ACTUATOR_TYPE_MOTOR, NULL), (int)ERR_NOT_SUPPORTED);
+    TEST_ASSERT_EQ_INT((int)Actuator_Enable(ACTUATOR_TYPE_MOTOR), (int)ERR_NOT_SUPPORTED);
 }
 
 int main(void)
 {
-    test_lifecycle_and_authorization();
-    test_driver_fault_is_latched();
-    test_target_and_stop_failure();
-    return 0;
+    TEST_RUN(test_register_validation);
+    TEST_RUN(test_unregistered_not_found);
+    TEST_RUN(test_dispatch);
+    TEST_RUN(test_missing_function_not_supported);
+    TEST_SUMMARY();
 }

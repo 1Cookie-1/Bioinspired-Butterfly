@@ -49,9 +49,11 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/app_scheduler.c
     Application/app_state.c
     BSP/bsp_board/bsp_board.c
+    BSP/bsp_gpio/bsp_gpio.c
     BSP/bsp_pwm/bsp_pwm.c
     BSP/bsp_time/bsp_time.c
     Common/common_time.c
+    Common/error_code.c
     Modules/actuator/actuator.c
 )
 
@@ -59,6 +61,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Application
     BSP/bsp_board
+    BSP/bsp_gpio
     BSP/bsp_pwm
     BSP/bsp_time
     Common
