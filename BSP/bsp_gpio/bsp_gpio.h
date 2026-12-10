@@ -1,6 +1,6 @@
 /**
  * @file    bsp_gpio.h
- * @brief   GPIO 板级接口：LED 状态灯与按键。
+ * @brief   GPIO 板级接口：LED 状态灯。
  *          上层模块通过本接口操作 GPIO，禁止直接调用 HAL。
  */
 #ifndef BSP_GPIO_H
@@ -27,12 +27,6 @@ void BSP_Led_Off(void);
 
 /** @brief 翻转 LED */
 void BSP_Led_Toggle(void);
-
-/**
- * @brief  读取按键是否按下。
- * @return true 按下，false 未按下（有效电平见 hardware_config.h，待确认）。
- */
-bool BSP_Key_IsPressed(void);
 
 #ifdef __cplusplus
 }

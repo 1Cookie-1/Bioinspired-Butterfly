@@ -8,13 +8,11 @@
 #include "bsp_pwm.h"
 
 static TimeMs_t now_ms;
-static bool key;
 static int board_calls, pwm_stops, actuator_stops, enables;
 ErrorCode_e Bsp_Board_Init(void) { ++board_calls; return ERR_OK; }
 ErrorCode_e BSP_Time_Init(void) { return ERR_OK; }
 TimeMs_t BSP_Time_GetMs(void) { return now_ms; }
 ErrorCode_e BSP_Gpio_Init(void) { return ERR_OK; }
-bool BSP_Key_IsPressed(void) { return key; }
 void BSP_Led_On(void) {}
 void BSP_Led_Off(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { return ERR_OK; }
@@ -27,8 +25,6 @@ static void scans(unsigned count)
 {
     for (unsigned i=0;i<count;++i) { now_ms+=10U; TEST_ASSERT_EQ_INT(App_Loop(),ERR_OK); }
 }
-static void press(void) { key=true; scans(5); }
-static void release(void) { key=false; scans(4); }
 int main(int argc,char **argv)
 {
     TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
@@ -38,14 +34,17 @@ int main(int argc,char **argv)
     TEST_ASSERT_EQ_INT(Actuator_Init(ACTUATOR_TYPE_MOTOR,NULL),ERR_OK);
     if (argc==2 && strcmp(argv[1],"normal")==0) {
         scans(3);
-        press();
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST),ERR_OK);
+        scans(1);
         TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_READY);
         TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_INVALID_STATE);
-        release(); press();
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_START_REQUEST),ERR_OK);
+        scans(1);
         TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_RUNNING);
         TEST_ASSERT_EQ_INT(Actuator_Enable(ACTUATOR_TYPE_MOTOR),ERR_INVALID_STATE);
         TEST_ASSERT_EQ_INT(enables,0);
-        release(); press();
+        TEST_ASSERT_EQ_INT(App_State_PostEvent(APP_EVENT_STOP_REQUEST),ERR_OK);
+        scans(1);
         TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_IDLE);
         TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
         TEST_ASSERT_EQ_INT(board_calls,1);

@@ -26,7 +26,6 @@ ErrorCode_e BSP_Pwm_Stop(void) { ++stop_calls; return stop_result; }
 ErrorCode_e BSP_Time_Init(void) { track('T'); ++time_calls; return strcmp(stage,"time")==0 ? ERR_TIMEOUT : ERR_OK; }
 TimeMs_t BSP_Time_GetMs(void) { return fake_now; }
 ErrorCode_e BSP_Gpio_Init(void) { track('G'); ++gpio_calls; return strcmp(stage,"gpio")==0 ? ERR_HW_FAULT : ERR_OK; }
-bool BSP_Key_IsPressed(void) { return false; }
 void BSP_Led_Off(void) {}
 void BSP_Led_On(void) {}
 void BSP_Led_Toggle(void) {}

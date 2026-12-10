@@ -30,8 +30,3 @@ void BSP_Led_Toggle(void)
 {
     HAL_GPIO_TogglePin(HW_LED_PORT, HW_LED_PIN);
 }
-
-bool BSP_Key_IsPressed(void)
-{
-    return (HAL_GPIO_ReadPin(HW_KEY_PORT, HW_KEY_PIN) == HW_KEY_PRESS_LEVEL);
-}

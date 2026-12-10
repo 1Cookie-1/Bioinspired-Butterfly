@@ -4,16 +4,13 @@
 #include "bsp_gpio.h"
 #include "bsp_time.h"
 #include "app_config.h"
-#include <stdbool.h>
 
 static TimeMs_t now_ms;
-static bool key_pressed;
-static int key_reads, led_on, led_off, updates, starts, stops;
+static int led_on, led_off, updates;
 static App_State_e state;
-static ErrorCode_e update_result, post_result;
+static ErrorCode_e update_result;
 static int faults;
 TimeMs_t BSP_Time_GetMs(void) { return now_ms; }
-bool BSP_Key_IsPressed(void) { ++key_reads; return key_pressed; }
 void BSP_Led_On(void) { ++led_on; }
 void BSP_Led_Off(void) { ++led_off; }
 App_State_e App_State_Get(void) { return state; }
@@ -24,18 +21,12 @@ void App_State_LatchFault(App_FaultSource_e source, ErrorCode_e code)
     TEST_ASSERT_EQ_INT(code, update_result);
     ++faults; state=APP_STATE_ERROR;
 }
-ErrorCode_e App_State_PostEvent(App_Event_e event)
-{
-    if (event==APP_EVENT_START_REQUEST) { ++starts; }
-    if (event==APP_EVENT_STOP_REQUEST) { ++stops; }
-    return post_result;
-}
 
-static void reset_at(TimeMs_t time, bool pressed)
+static void reset_at(TimeMs_t time)
 {
-    now_ms=time; key_pressed=pressed; state=APP_STATE_IDLE;
-    update_result=post_result=ERR_OK; updates=starts=stops=faults=0;
-    key_reads=led_on=led_off=0;
+    now_ms=time; state=APP_STATE_IDLE;
+    update_result=ERR_OK; updates=faults=0;
+    led_on=led_off=0;
     TEST_ASSERT_EQ_INT(App_Scheduler_Init(), ERR_OK);
 }
 static void advance(TimeMs_t delta)
@@ -43,89 +34,95 @@ static void advance(TimeMs_t delta)
     now_ms += delta;
     TEST_ASSERT_EQ_INT(App_Scheduler_Run(), ERR_OK);
 }
-static void scans(unsigned count)
+static void ticks(unsigned count)
 {
-    for (unsigned i=0;i<count;++i) { advance(APP_KEY_SCAN_PERIOD_MS); }
+    for (unsigned i=0;i<count;++i) { advance(APP_LED_PERIOD_MS); }
 }
+
+static void test_run_before_init(void)
+{
+    TEST_ASSERT_EQ_INT(App_Scheduler_Run(), ERR_INVALID_STATE);
+}
+
+static void test_init_led_off(void)
+{
+    reset_at(100U);
+    TEST_ASSERT_EQ_INT(led_off,1);
+    TEST_ASSERT_EQ_INT(led_on,0);
+    TEST_ASSERT_EQ_INT(updates,0);
+}
+
 static void test_periods_and_no_catchup(void)
 {
-    TEST_ASSERT_EQ_INT(App_Scheduler_Run(), ERR_INVALID_STATE); /* before init */
-    reset_at(100U,false);
-    TEST_ASSERT_EQ_INT(key_reads,1);
-    TEST_ASSERT_EQ_INT(led_off,1);
+    reset_at(100U);
     advance(0);
-    TEST_ASSERT_EQ_INT(key_reads,1);
+    TEST_ASSERT_EQ_INT(updates,0);
     advance(APP_STATE_PERIOD_MS-1U);
     TEST_ASSERT_EQ_INT(updates,0);
-    advance(1);
+    advance(1U);
     TEST_ASSERT_EQ_INT(updates,1);
-    TEST_ASSERT_EQ_INT(key_reads,2);
     advance(5000U);
     TEST_ASSERT_EQ_INT(updates,2);
-    TEST_ASSERT_EQ_INT(key_reads,3);
-    TEST_ASSERT_EQ_INT(led_on,1);
     advance(0);
-    TEST_ASSERT_EQ_INT(updates,2); /* same timestamp cannot replay backlog */
+    TEST_ASSERT_EQ_INT(updates,2);
 }
-static void test_tick_and_debounce_wrap(void)
+
+static void test_led_heartbeat(void)
 {
-    reset_at(UINT32_MAX-14U,false);
-    scans(3); /* stable release over wrap */
-    TEST_ASSERT_EQ_INT(updates,3);
-    key_pressed=true; scans(4);
-    TEST_ASSERT_EQ_INT(starts,1);
-    scans(10);
-    TEST_ASSERT_EQ_INT(starts,1);
-    /* Candidate press itself spans uint32 wrap. */
-    reset_at(UINT32_MAX-54U,false);
-    scans(3); key_pressed=true; scans(4);
-    TEST_ASSERT_EQ_INT(starts,1);
+    reset_at(0U);
+    TEST_ASSERT_EQ_INT(led_off,1); /* init turns LED off */
+    ticks(49);
+    TEST_ASSERT_EQ_INT(led_on,0);  /* 490ms: heartbeat half-period 500ms not reached */
+    ticks(1);
+    TEST_ASSERT_EQ_INT(led_on,1);  /* 500ms: first toggle */
+    ticks(49);
+    TEST_ASSERT_EQ_INT(led_on,1);
+    ticks(1);
+    TEST_ASSERT_EQ_INT(led_on,1);  /* 1000ms: toggle off, on-counter unchanged */
+    TEST_ASSERT_EQ_INT(led_off,2);
 }
-static void test_debounce_and_startup_hold(void)
+
+static void test_led_ready_solid_on(void)
 {
-    reset_at(0,true);
-    scans(8);
-    TEST_ASSERT_EQ_INT(starts,0);
-    key_pressed=false; scans(1);
-    key_pressed=true; scans(1); /* release bounce at startup must not arm */
-    scans(5);
-    TEST_ASSERT_EQ_INT(starts,0);
-    key_pressed=false; scans(4); /* stable release */
-    for (int i=0;i<6;++i) { key_pressed=!key_pressed; scans(1); }
-    TEST_ASSERT_EQ_INT(starts,0);
-    key_pressed=true; scans(3);
-    TEST_ASSERT_EQ_INT(starts,0);
-    scans(1);
-    TEST_ASSERT_EQ_INT(starts,1);
-    scans(30);
-    TEST_ASSERT_EQ_INT(starts,1); /* holding cannot repeat */
-    key_pressed=false; scans(2); key_pressed=true; scans(5);
-    TEST_ASSERT_EQ_INT(starts,1); /* short release cannot rearm */
-    key_pressed=false; scans(4); state=APP_STATE_RUNNING;
-    key_pressed=true; scans(4);
-    TEST_ASSERT_EQ_INT(stops,1);
-    key_pressed=false; scans(4); state=APP_STATE_ERROR;
-    key_pressed=true; scans(4);
-    TEST_ASSERT_EQ_INT(starts,1);
-    TEST_ASSERT_EQ_INT(stops,1); /* fault ignores key */
+    reset_at(0U);
+    state=APP_STATE_READY;
+    ticks(1);
+    TEST_ASSERT_EQ_INT(led_on,1);
+    ticks(5);
+    TEST_ASSERT_EQ_INT(led_on,6); /* READY keeps LED on every LED task */
 }
-static void test_errors_propagate(void)
+
+static void test_led_fault_fast_blink(void)
 {
-    reset_at(0,false);
-    update_result=ERR_INVALID_STATE; now_ms=10;
+    reset_at(0U);
+    state=APP_STATE_RUNNING;
+    ticks(9);
+    TEST_ASSERT_EQ_INT(led_on,0);
+    ticks(1);
+    TEST_ASSERT_EQ_INT(led_on,1); /* 100ms fast blink */
+    ticks(9);
+    TEST_ASSERT_EQ_INT(led_on,1); /* 190ms: not yet off */
+    ticks(1);
+    TEST_ASSERT_EQ_INT(led_off,2); /* 200ms: toggle off */
+}
+
+static void test_error_propagates_before_led(void)
+{
+    reset_at(0U);
+    update_result=ERR_INVALID_STATE; now_ms=10U;
     TEST_ASSERT_EQ_INT(App_Scheduler_Run(),ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(faults,1);
-    TEST_ASSERT_EQ_INT(key_reads,1); /* return before key/LED work */
-    reset_at(0,false); scans(3);
-    key_pressed=true; scans(3); post_result=ERR_BUSY; now_ms+=10;
-    TEST_ASSERT_EQ_INT(App_Scheduler_Run(),ERR_BUSY);
-    TEST_ASSERT_EQ_INT(starts,1); /* caller must fault rather than silently lose event */
+    TEST_ASSERT_EQ_INT(led_on,0); /* returns before LED work */
 }
+
 int main(void)
 {
+    TEST_RUN(test_run_before_init);
+    TEST_RUN(test_init_led_off);
     TEST_RUN(test_periods_and_no_catchup);
-    TEST_RUN(test_tick_and_debounce_wrap);
-    TEST_RUN(test_debounce_and_startup_hold);
-    TEST_RUN(test_errors_propagate);
+    TEST_RUN(test_led_heartbeat);
+    TEST_RUN(test_led_ready_solid_on);
+    TEST_RUN(test_led_fault_fast_blink);
+    TEST_RUN(test_error_propagates_before_led);
     TEST_SUMMARY();
 }
