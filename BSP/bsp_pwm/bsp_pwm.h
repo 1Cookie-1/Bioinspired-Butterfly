@@ -33,6 +33,20 @@ typedef enum {
 ErrorCode_e BSP_Pwm_Init(void);
 
 /**
+ * @brief  启动指定 PWM 通道。
+ * @return ERR_OK 成功；ERR_HW_FAULT 启动失败并尝试停止该通道；
+ *         ERR_INVALID_PARAM 通道非法；ERR_INVALID_STATE TIM3 未就绪。
+ */
+ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel);
+
+/**
+ * @brief  停止指定 PWM 通道并清零其比较值。
+ * @return ERR_OK 成功；ERR_HW_FAULT 停止失败；ERR_INVALID_PARAM 通道非法；
+ *         ERR_INVALID_STATE TIM3 未就绪。
+ */
+ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel);
+
+/**
  * @brief  启动所有 PWM 通道输出。
  * @return ERR_OK 成功；ERR_HW_FAULT 启动失败（尝试全部停止）；ERR_INVALID_STATE 未就绪。
  */
@@ -49,7 +63,7 @@ ErrorCode_e BSP_Pwm_Stop(void);
  * @brief  设置某通道的比较值（脉宽，单位：定时器计数）。
  * @param  channel 通道。
  * @param  pulse   比较值（0 ~ 周期值，见 hardware_config.h）。
- * @return ERR_OK 成功；ERR_INVALID_PARAM 参数非法。
+ * @return ERR_OK 成功；ERR_INVALID_PARAM 参数非法；ERR_INVALID_STATE TIM3 未就绪。
  */
 ErrorCode_e BSP_Pwm_SetPulse(Bsp_Pwm_Channel_e channel, uint32_t pulse);
 
