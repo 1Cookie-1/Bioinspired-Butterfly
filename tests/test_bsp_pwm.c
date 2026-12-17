@@ -79,7 +79,8 @@ int main(void)
     TEST_ASSERT_EQ_INT(BSP_Pwm_Start(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(starts,3);
     TEST_ASSERT_EQ_INT(start_mask,7U);
-    TEST_ASSERT_EQ_INT(stops,4);
+    /* 1 次是 CH3 单通道启动失败的回退，另 4 次是全通道停止。 */
+    TEST_ASSERT_EQ_INT(stops,5);
     TEST_ASSERT_EQ_INT(stop_mask,15U);
     fail_start=-1;
     TEST_ASSERT_EQ_INT(BSP_Pwm_Start(),ERR_OK);

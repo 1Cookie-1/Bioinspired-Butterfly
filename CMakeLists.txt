@@ -55,6 +55,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Common/common_time.c
     Common/error_code.c
     Modules/actuator/actuator.c
+    Modules/servo/servo.c
 )
 
 # Add include paths
@@ -67,6 +68,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Common
     Config
     Modules/actuator
+    Modules/servo
 )
 
 # Add project symbols (macros)

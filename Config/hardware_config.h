@@ -43,5 +43,9 @@
 #define HW_PWM_TIM_PERIOD       (19999U)
 #define HW_PWM_TIM_PRESCALER    (71U)
 #define HW_PWM_CHANNEL_COUNT    (4U)
+/* TIM3 定时器时钟（当前工程配置，尚未实物验证）。 */
+#define HW_PWM_TIM_CLOCK_HZ     (72000000U)
+/* 每个计数对应的微秒数，由 PSC 与 TIM3 时钟推导；当前为 1 µs。 */
+#define HW_PWM_TIM_TICK_US      (((HW_PWM_TIM_PRESCALER + 1U) * 1000000U) / HW_PWM_TIM_CLOCK_HZ)
 
 #endif /* HARDWARE_CONFIG_H */

@@ -22,6 +22,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common
     ${CMAKE_CURRENT_SOURCE_DIR}/../Application
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo
     ${CMAKE_CURRENT_SOURCE_DIR}/../Config
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_board
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_gpio
@@ -61,6 +62,11 @@ add_test(NAME test_app_scheduler COMMAND test_app_scheduler)
 add_executable(test_bsp_pwm test_bsp_pwm.c ../BSP/bsp_pwm/bsp_pwm.c)
 target_include_directories(test_bsp_pwm BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_bsp_pwm COMMAND test_bsp_pwm)
+
+add_executable(test_servo test_servo.c
+    ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
+target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_servo COMMAND test_servo)
 
 add_executable(test_common_and_app test_common_and_app.c
     ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
