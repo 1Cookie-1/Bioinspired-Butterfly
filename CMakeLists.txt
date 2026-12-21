@@ -57,6 +57,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Common/common_time.c
     Common/error_code.c
     Modules/actuator/actuator.c
+    Modules/protocol/command_parser.c
     Modules/servo/servo.c
 )
 
@@ -71,6 +72,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Common
     Config
     Modules/actuator
+    Modules/protocol
     Modules/servo
 )
 

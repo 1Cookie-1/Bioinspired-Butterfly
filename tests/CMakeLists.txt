@@ -22,6 +22,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Common
     ${CMAKE_CURRENT_SOURCE_DIR}/../Application
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/protocol
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo
     ${CMAKE_CURRENT_SOURCE_DIR}/../Config
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_board
@@ -33,6 +34,9 @@ include_directories(
 
 add_executable(test_error_code test_error_code.c ../Common/error_code.c)
 add_test(NAME test_error_code COMMAND test_error_code)
+
+add_executable(test_command_parser test_command_parser.c ../Modules/protocol/command_parser.c)
+add_test(NAME test_command_parser COMMAND test_command_parser)
 
 add_executable(test_app_state test_app_state.c)
 foreach(scenario normal fault invalid queue matrix)
@@ -76,19 +80,28 @@ target_include_directories(test_bsp_uart BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
 
 add_executable(test_app_link test_app_link.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_link COMMAND test_app_link)
 
 add_executable(test_uart_debug test_uart_debug.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_debug COMMAND test_uart_debug)
 
 add_executable(test_uart_echo test_uart_echo.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_uart_echo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_echo COMMAND test_uart_echo)
+
+add_executable(test_app_protocol test_app_protocol.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_app_protocol BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_app_protocol COMMAND test_app_protocol)
 
 add_executable(test_common_and_app test_common_and_app.c
     ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
