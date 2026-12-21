@@ -47,6 +47,8 @@ typedef enum {
     APP_FAULT_ACTUATOR,
     APP_FAULT_EXTERNAL,
     APP_FAULT_SERVO_INIT,
+    APP_FAULT_UART_INIT,
+    APP_FAULT_UART,
     APP_FAULT_COUNT
 } App_FaultSource_e;
 

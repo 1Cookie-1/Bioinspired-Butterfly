@@ -4,32 +4,34 @@
 
 | 层/文件 | 职责与当前行为 | 状态 |
 | --- | --- | --- |
-| `Core/`、`Drivers/` | CubeMX HAL/CMSIS：启动、时钟、GPIO、TIM3；`main.c` 随 `.ioc` 更新 | **已实现**（仅构建核验，硬件待测） |
+| `Core/`、`Drivers/` | CubeMX HAL/CMSIS：启动、时钟、GPIO、TIM3、USART 配置；`MX_USART2_UART_Init` 返回 HAL 状态供应用处理，`USART2_IRQHandler` 仅转发 UART BSP | **已实现**（构建核验；USART2 实物接收待测） |
 | `BSP/bsp_board/` | HAL/时钟/CubeMX 外设初始化；Super Loop 的 WFI 等待；初始化后停止 PWM | **已实现**（当前工程适配，实物待确认） |
 | `BSP/bsp_gpio/` | LED 开关/翻转，封装 HAL GPIO | **已实现**（LED 低电平有效，已按原理图确认） |
 | `BSP/bsp_time/` | 以 HAL tick 提供毫秒时间、阻塞延时 | **已实现**（依赖 Core SysTick） |
 | `BSP/bsp_pwm/` | TIM3 四通道 PWM 的停止/启动/设置脉宽；区分预装载 CCR 与有效 CCR，停止时撤销预装载，启动前提交，其他通道运行时等待自然更新而不强制 UG | **已实现**（软件替身验证；实际寄存器时序与外部关断待实物验证） |
+| `BSP/bsp_uart/` | USART2 初始化与 NVIC 使能；HAL 单字节中断接收回调把字节写入 64 字节 SPSC 环形缓冲并立即重挂；PE/NE/FE/ORE、满缓冲和重挂失败锁存错误并禁用 USART2 IRQ；主循环取字节/查询错误/Abort | **已实现**（主机替身验证；真实 HAL 中断、9600 波形、溢出恢复与板级接收待实测） |
 | `Modules/actuator/` | 通用注册/分发和授权、初始化、故障约束逻辑已实现；复制回调表并拒绝替换 | 通用逻辑 **已实现**；Actuator 表尚未注册具体驱动 |
 | `Modules/servo/` | 逻辑舵机 LEFT/RIGHT 映射 TIM3 CH1/CH2；每路独立运行状态，重复启动幂等且不关闭输出，停止失败保留运行状态；初始化只停止两个舵机通道 | **已实现**（PC 测试；`App_Init` 调用初始化但不启动；调度器不调用启停或写脉宽；映射与舵机参数未实物验证） |
 | `Application/app_state.*` | 五状态纯逻辑状态机（固定长度事件队列；停止回 IDLE，故障锁存仅复位清除） | **已实现**（有 PC 测试） |
 | `Application/app_scheduler.*` | 固定周期调度、时间回绕、无积压补跑、按状态指示 LED | **已实现**（PC 测试；状态触发源待确认） |
 | `Application/app.*`、`app_entry.c` | 初始化错误传播、首因锁存、故障停止驱动/PWM、阻止失败后调度；在 PWM BSP 后调用 `Servo_Init` 并单独记录其失败 | **已实现**（PC 失败注入/组合测试；生成代码内部死循环边界仍存在） |
+| `Application/app_link.*` | 主循环侧 UART 消费：先查锁存错误，再每轮最多取走 `APP_LINK_RX_BUDGET`=32 字节并累计诊断计数，不阻塞、不解析命令、不调用舵机 | **已实现**（PC 测试；蓝牙命令协议、语义解析、发送/回传未实现） |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |
 | `Common/error_code.*` | 统一错误码枚举与名称字符串 | **已实现**（有 PC 测试） |
 | `Config/hardware_config.h` | MCU 时钟、LED/TIM3 引脚与外设参数集中记录（原理图已确认） | **已实现** |
-| `Config/app_config.h` | 主循环节拍、状态/LED 周期 | **已实现**（后续按需调整） |
+| `Config/app_config.h` | 主循环节拍、状态/LED 周期、单轮 UART 消费预算 | **已实现**（后续按需调整） |
 | `Modules/motor`、`sensor`、`remote`、`protocol` | 暂无具体功能，等硬件/协议资料后建立 | **未实现 / 待硬件确认** |
 | `Control/`（扑翼、姿态、PID、估计） | 不虚构机械模型或控制参数，仅记录准入条件 | **未实现 / 待模型与数据** |
-| `tests/` | 9 个可执行目标，覆盖应用/调度/故障传播/状态/执行器/时间/高保真 PWM 寄存器替身/舵机每路状态 | **已实现**；CTest 与 PowerShell 同一范围，实物行为 **待测试** |
+| `tests/` | 11 个可执行目标，覆盖应用/调度/故障传播/状态/执行器/时间/PWM/舵机/USART2 初始化、中断接收、错误和缓冲边界 | **已实现**；CTest 与 PowerShell 同一范围，实物行为 **待测试** |
 
 ## 当前安全路径
 
 1. `App_Init()` 内调用 `Bsp_Board_Init()`；TIM3 初始化完成后立即尝试停止四路 PWM。
-2. PWM/舵机接口/时间/GPIO/调度器按依赖初始化，全部成功后才同步 INIT → IDLE。`Servo_Init` 只停止并准备 CH1/CH2，失败进入统一故障处理；应用不会自动启动舵机。
+2. PWM/舵机接口/USART2/时间/GPIO/调度器按依赖初始化，全部成功后才同步 INIT → IDLE。`Servo_Init` 只停止并准备 CH1/CH2；`BSP_Uart_Init` 调用已返回状态的 `MX_USART2_UART_Init`，挂接接收后最后使能 NVIC。任一失败进入统一故障处理；应用不会自动启动舵机。
 3. 应用代码没有调用 `BSP_Pwm_Start()`、`BSP_Pwm_StartChannel()` 或 `Servo_Start()`，也没有启动许可来源，应用不会使能执行器；`Modules/servo` 仍只能由外部显式调用启动或写脉宽。
-4. `App_Fault_Handler(source, reason)` 同步锁存首因，撤销许可并停止已注册驱动、尝试停止 PWM；保留独立停止错误。ERROR 仅 MCU 复位清除，重复 Init 不能清除。
-5. 状态机当前的启动/停止仅改变 LED 指示，不影响执行器输出。
+4. `App_Fault_Handler(source, reason)` 同步锁存首因，撤销许可并停止已注册驱动、尝试停止 PWM、调用 `BSP_Uart_Abort` 禁止继续接收；保留独立停止错误。ERROR 仅 MCU 复位清除，重复 Init 不能清除。
+5. 状态机当前的启动/停止仅改变 LED 指示，不影响执行器输出；收到蓝牙字节也不会迁移状态或调用舵机。
 6. `Modules/servo` 的初始化只停止 CH1/CH2，不启动通道；左右舵机经逻辑编号独立操作并分别记录运行状态。重复启动已运行的一路返回成功且不访问 BSP；重复停止安全，失败不清除运行状态并可由上层重试。它不包含角度映射或摆动逻辑，`Servo_SetPulseUs` 只校验定时器比较窗口 1..`HW_PWM_TIM_PERIOD`，不采用商品页的 500–2500 µs 作为正式范围。产品参数、供电/电流、机械限位与脉宽→角度关系仍待正式数据手册和实测确认。
 
 ### PWM 预装载与有效值
@@ -41,6 +43,15 @@
 - 主机替身 [tests/fakes/pwm_hal_fake.c](../tests/fakes/pwm_hal_fake.c) 同时保存预装载和有效 CCR、CCER、CEN、CNT、UIF 和通道状态；`CNT` 仅在 `CEN=1` 时推进并在更新事件归零，`HAL_TIM_PWM_Stop` 按上述实际 HAL 条件决定是否清 `CEN`。它分别记录强制与自然更新，是软件时序模型，不代替真实 HAL/示波器验证。
 
 这条软件路径没有执行器反馈、没有冗余硬件切断电路，不应作为飞行安全或硬件安全认证依据。
+
+### USART2 中断接收与主循环交接
+
+- `BSP_Uart_Init` 先禁 USART2 NVIC、清挂起，再调用 `MX_USART2_UART_Init`（PA2/PA3、9600 8N1、TX_RX 配置未改）；成功后以 `HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1)` 挂接单字节中断，最后设置优先级 1/0 并使能 `USART2_IRQn`。接收挂接失败会 `HAL_UART_DeInit` 并返回 `ERR_HW_FAULT`，供 `App_Init` 锁存 `APP_FAULT_UART_INIT`。
+- `USART2_IRQHandler → BSP_Uart_IrqHandler → HAL_UART_IRQHandler`。`HAL_UART_RxCpltCallback` 只读取已收到的 `s_rx_byte`、送入 64 字节 SPSC 环形缓冲并调用 `HAL_UART_Receive_IT` 重挂下一字节；不在 ISR 内解析、迁移状态、调用 Servo 或执行命令。
+- 环形缓冲数组为 64+1 槽，head 仅 ISR 写、tail 仅主循环写。满时丢弃新到字节、不覆盖未读数据，锁存 `ERR_BUSY` 并禁用 USART2 NVIC；不再重挂该字节。`HAL_UART_ErrorCallback` 将 HAL 报告的 PE/NE/FE/ORE 统一锁存为 `ERR_HW_FAULT` 并禁用 NVIC；重挂 `HAL_UART_Receive_IT` 失败同样锁存 `ERR_HW_FAULT`。首个错误不覆盖。
+- `BSP_Uart_GetError` 查询锁存错误；`BSP_Uart_ReadByte` 仅主循环调用，不等待，正常取尽返回 `ERR_NOT_FOUND`，锁存错误后拒绝继续取数据。`BSP_Uart_Abort` 禁用 NVIC、调用 `HAL_UART_AbortReceive`、丢弃缓冲并可重复调用；保留错误码供诊断。
+- `App_Loop` 在调度器后调用 `App_Link_Poll`，先检查 UART 错误，再每轮最多取走 32 字节并累计诊断计数；无数据立即返回。运行期错误由 App 锁存 `APP_FAULT_UART`，停止 PWM、撤销执行器许可并 Abort UART。这里没有命令语义或舵机联动。
+- 所有 8 位值在字节传输层都是合法载荷；没有已确认的蓝牙协议，因此尚不能判定“非法命令”。当前已处理的是物理/接收异常（PE/NE/FE/ORE）、重新挂接失败和软件缓冲溢出。发送、应答、帧格式、超时断链及自动重同步未实现。
 
 执行器驱动契约：`init` 不得启动输出；`stop` 必须支持初始化前调用和重复调用；回调代码须在注册后保持有效。驱动如保存 `cfg`，应自行保证配置生命周期。初始化/使能/目标设置/停止回调报错时锁存执行器首因并尽力停止全部已注册驱动；不存在自动重试启动或自动清故障。
 

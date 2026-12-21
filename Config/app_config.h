@@ -16,6 +16,9 @@
 /** LED 刷新周期（毫秒） */
 #define APP_LED_PERIOD_MS       (10U)
 
+/** 每次主循环最多从 UART 接收缓冲取走的字节数；限制单轮占用时间。 */
+#define APP_LINK_RX_BUDGET      (32U)
+
 /** 待机（IDLE）状态心跳闪烁半周期（毫秒） */
 #define APP_LED_HEARTBEAT_MS    (500U)
 

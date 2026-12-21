@@ -20,9 +20,27 @@ typedef struct {
     uint8_t ChannelState[4];    /* 0 = READY, 1 = BUSY, as used by PWM_Start */
 } TIM_HandleTypeDef;
 
+typedef struct { uint32_t unused; } USART_TypeDef;
+
+typedef struct {
+    USART_TypeDef *Instance;
+    uint32_t ErrorCode;
+} UART_HandleTypeDef;
+
+typedef enum { USART2_IRQn = 38 } IRQn_Type;
+
+#define HAL_UART_ERROR_NONE 0U
+#define HAL_UART_ERROR_PE   0x01U
+#define HAL_UART_ERROR_NE   0x02U
+#define HAL_UART_ERROR_FE   0x04U
+#define HAL_UART_ERROR_ORE  0x08U
+
 extern TIM_TypeDef fake_tim3;
 extern TIM_HandleTypeDef htim3;
 extern bool fake_clock_enabled;
+extern USART_TypeDef fake_usart2_regs;
+extern UART_HandleTypeDef huart2;
+#define USART2 (&fake_usart2_regs)
 
 /* Call accounting and explicit failure injection for the BSP tests. */
 extern int fake_pwm_starts;
@@ -75,6 +93,43 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *handle, uint32_t channel)
 HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *handle, uint32_t channel);
 HAL_StatusTypeDef HAL_TIM_GenerateEvent(TIM_HandleTypeDef *htim, uint32_t EventSource);
 uint32_t HAL_GetTick(void);
+
+/* Minimal USART2 HAL/IRQ model used by test_bsp_uart and test_app_link. */
+HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size);
+HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart);
+void HAL_UART_IRQHandler(UART_HandleTypeDef *huart);
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart);
+
+void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority);
+void HAL_NVIC_EnableIRQ(IRQn_Type IRQn);
+void HAL_NVIC_DisableIRQ(IRQn_Type IRQn);
+void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn);
+
+extern int fake_uart_mx_init_calls;
+extern int fake_uart_hal_init_calls;
+extern int fake_uart_deinit_calls;
+extern int fake_uart_receive_it_calls;
+extern int fake_uart_abort_calls;
+extern int fake_uart_irq_calls;
+extern int fake_uart_nvic_enable_calls;
+extern int fake_uart_nvic_disable_calls;
+extern int fake_uart_nvic_clear_calls;
+extern int fake_uart_rx_callback_calls;
+extern int fake_uart_error_callback_calls;
+extern bool fake_uart_nvic_enabled;
+extern uint32_t fake_uart_last_preempt_priority;
+extern uint32_t fake_uart_last_sub_priority;
+extern bool fake_uart_receive_armed;
+extern HAL_StatusTypeDef fake_uart_init_result;
+extern HAL_StatusTypeDef fake_uart_abort_result;
+extern int fake_uart_receive_fail_remaining;
+
+void fake_uart_reset(void);
+void fake_uart_inject_rx(uint8_t byte);
+void fake_uart_inject_error(uint32_t error_code);
 
 /* Reset all fake MCU state, including htim3.Instance and the TIM3 clock. */
 void fake_pwm_reset(void);

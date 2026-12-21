@@ -1,0 +1,186 @@
+/* Host model of the USART2 HAL calls used by bsp_uart.c. Not the real HAL. */
+#include "stm32f1xx_hal.h"
+#include "usart.h"
+#include <string.h>
+
+USART_TypeDef fake_usart2_regs;
+UART_HandleTypeDef huart2;
+
+int fake_uart_mx_init_calls;
+int fake_uart_hal_init_calls;
+int fake_uart_deinit_calls;
+int fake_uart_receive_it_calls;
+int fake_uart_abort_calls;
+int fake_uart_irq_calls;
+int fake_uart_nvic_enable_calls;
+int fake_uart_nvic_disable_calls;
+int fake_uart_nvic_clear_calls;
+int fake_uart_rx_callback_calls;
+int fake_uart_error_callback_calls;
+bool fake_uart_nvic_enabled;
+uint32_t fake_uart_last_preempt_priority;
+uint32_t fake_uart_last_sub_priority;
+bool fake_uart_receive_armed;
+HAL_StatusTypeDef fake_uart_init_result;
+HAL_StatusTypeDef fake_uart_abort_result;
+int fake_uart_receive_fail_remaining;
+
+static uint8_t *s_rx_ptr;
+static uint16_t s_rx_count;
+static bool s_rx_pending;
+static uint8_t s_rx_pending_byte;
+static uint32_t s_error_pending;
+
+void fake_uart_reset(void)
+{
+    memset(&fake_usart2_regs, 0, sizeof(fake_usart2_regs));
+    memset(&huart2, 0, sizeof(huart2));
+    fake_uart_mx_init_calls = 0;
+    fake_uart_hal_init_calls = 0;
+    fake_uart_deinit_calls = 0;
+    fake_uart_receive_it_calls = 0;
+    fake_uart_abort_calls = 0;
+    fake_uart_irq_calls = 0;
+    fake_uart_nvic_enable_calls = 0;
+    fake_uart_nvic_disable_calls = 0;
+    fake_uart_nvic_clear_calls = 0;
+    fake_uart_rx_callback_calls = 0;
+    fake_uart_error_callback_calls = 0;
+    fake_uart_nvic_enabled = false;
+    fake_uart_last_preempt_priority = UINT32_MAX;
+    fake_uart_last_sub_priority = UINT32_MAX;
+    fake_uart_receive_armed = false;
+    fake_uart_init_result = HAL_OK;
+    fake_uart_abort_result = HAL_OK;
+    fake_uart_receive_fail_remaining = 0;
+    s_rx_ptr = NULL;
+    s_rx_count = 0U;
+    s_rx_pending = false;
+    s_rx_pending_byte = 0U;
+    s_error_pending = 0U;
+}
+
+void fake_uart_inject_rx(uint8_t byte)
+{
+    s_rx_pending_byte = byte;
+    s_rx_pending = true;
+}
+
+void fake_uart_inject_error(uint32_t error_code)
+{
+    s_error_pending |= error_code;
+}
+
+HAL_StatusTypeDef MX_USART2_UART_Init(void)
+{
+    ++fake_uart_mx_init_calls;
+    huart2.Instance = USART2;
+    return HAL_UART_Init(&huart2);
+}
+
+HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
+{
+    if (huart != &huart2) { return HAL_ERROR; }
+    ++fake_uart_hal_init_calls;
+    if (fake_uart_init_result == HAL_OK) {
+        huart->Instance = USART2;
+        huart->ErrorCode = HAL_UART_ERROR_NONE;
+    }
+    return fake_uart_init_result;
+}
+
+HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)
+{
+    if (huart != &huart2) { return HAL_ERROR; }
+    ++fake_uart_deinit_calls;
+    huart->Instance = NULL;
+    fake_uart_receive_armed = false;
+    s_rx_ptr = NULL;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)
+{
+    if (huart != &huart2) { return HAL_ERROR; }
+    ++fake_uart_receive_it_calls;
+    if (fake_uart_receive_fail_remaining > 0) {
+        --fake_uart_receive_fail_remaining;
+        return HAL_ERROR;
+    }
+    if (fake_uart_receive_armed || pData == NULL || Size != 1U) { return HAL_ERROR; }
+    s_rx_ptr = pData;
+    s_rx_count = Size;
+    fake_uart_receive_armed = true;
+    return HAL_OK;
+}
+
+HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart)
+{
+    if (huart != &huart2) { return HAL_ERROR; }
+    ++fake_uart_abort_calls;
+    fake_uart_receive_armed = false;
+    s_rx_ptr = NULL;
+    s_rx_count = 0U;
+    if (fake_uart_abort_result == HAL_OK) {
+        huart->ErrorCode = HAL_UART_ERROR_NONE;
+    }
+    return fake_uart_abort_result;
+}
+
+void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
+{
+    if (huart != &huart2) { return; }
+    ++fake_uart_irq_calls;
+
+    /* HAL calls the RX-complete callback before the error callback when RXNE is set. */
+    if (s_rx_pending && fake_uart_receive_armed && s_rx_ptr != NULL && s_rx_count > 0U) {
+        *s_rx_ptr = s_rx_pending_byte;
+        --s_rx_count;
+        s_rx_pending = false;
+        if (s_rx_count == 0U) {
+            fake_uart_receive_armed = false;
+            s_rx_ptr = NULL;
+            ++fake_uart_rx_callback_calls;
+            HAL_UART_RxCpltCallback(huart);
+        }
+    }
+    if (s_error_pending != 0U) {
+        huart->ErrorCode |= s_error_pending;
+        if ((s_error_pending & HAL_UART_ERROR_ORE) != 0U) {
+            fake_uart_receive_armed = false;
+            s_rx_ptr = NULL;
+            s_rx_count = 0U;
+        }
+        ++fake_uart_error_callback_calls;
+        HAL_UART_ErrorCallback(huart);
+        s_error_pending = 0U;
+        s_rx_pending = false;
+    }
+}
+
+void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority)
+{
+    if (IRQn != USART2_IRQn) { return; }
+    fake_uart_last_preempt_priority = PreemptPriority;
+    fake_uart_last_sub_priority = SubPriority;
+}
+
+void HAL_NVIC_EnableIRQ(IRQn_Type IRQn)
+{
+    if (IRQn != USART2_IRQn) { return; }
+    ++fake_uart_nvic_enable_calls;
+    fake_uart_nvic_enabled = true;
+}
+
+void HAL_NVIC_DisableIRQ(IRQn_Type IRQn)
+{
+    if (IRQn != USART2_IRQn) { return; }
+    ++fake_uart_nvic_disable_calls;
+    fake_uart_nvic_enabled = false;
+}
+
+void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn)
+{
+    if (IRQn != USART2_IRQn) { return; }
+    ++fake_uart_nvic_clear_calls;
+}

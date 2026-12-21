@@ -5,6 +5,8 @@
 #include "bsp_gpio.h"
 #include "bsp_time.h"
 #include "bsp_pwm.h"
+#include "bsp_uart.h"
+#include "app_link.h"
 #include "servo.h"
 #include "actuator.h"
 #include <stdbool.h>
@@ -22,6 +24,8 @@ void App_Fault_Handler(App_FaultSource_e source, ErrorCode_e reason)
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
     /* BSP checks readiness; attempt PWM stop even when driver stop fails. */
     result = BSP_Pwm_Stop();
+    if (s_stop_error == ERR_OK) { s_stop_error = result; }
+    result = BSP_Uart_Abort();
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
 }
 
@@ -51,6 +55,8 @@ ErrorCode_e App_Init(void)
     /* Servo only stops/prepares its two channels here; it never starts them. */
     result = Servo_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_SERVO_INIT, result); }
+    result = BSP_Uart_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_UART_INIT, result); }
     result = BSP_Time_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
     result = BSP_Gpio_Init();
@@ -77,7 +83,13 @@ ErrorCode_e App_Loop(void)
     result = App_Scheduler_Run();
     if (result != ERR_OK) {
         App_Fault_Handler(APP_FAULT_SCHEDULER, result);
-    } else if (App_State_Get() == APP_STATE_ERROR) {
+        return result;
+    }
+    result = App_Link_Poll();
+    if (result != ERR_OK) {
+        return init_failed(APP_FAULT_UART, result);
+    }
+    if (App_State_Get() == APP_STATE_ERROR) {
         return init_failed(App_State_GetFault().source, App_State_GetFault().code);
     }
     return result;

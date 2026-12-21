@@ -28,6 +28,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_gpio
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_pwm
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_time
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_uart
 )
 
 add_executable(test_error_code test_error_code.c ../Common/error_code.c)
@@ -49,11 +50,12 @@ add_test(NAME test_common_time COMMAND test_common_time)
 add_executable(test_app test_app.c
     ../Application/app.c ../Application/app_state.c)
 add_test(NAME test_app_init_success COMMAND test_app success)
-foreach(stage board pwm servo time gpio scheduler state_queue state_transition)
+foreach(stage board pwm servo uart_init time gpio scheduler state_queue state_transition)
     add_test(NAME test_app_init_fail_${stage} COMMAND test_app ${stage})
 endforeach()
 add_test(NAME test_app_fault_stop COMMAND test_app fault)
 add_test(NAME test_app_early_fault COMMAND test_app early_fault)
+add_test(NAME test_app_uart_runtime COMMAND test_app uart_runtime)
 
 add_executable(test_app_scheduler test_app_scheduler.c
     ../Application/app_scheduler.c ../Common/common_time.c)
@@ -68,9 +70,19 @@ add_executable(test_servo test_servo.c
 target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_servo COMMAND test_servo)
 
+add_executable(test_bsp_uart test_bsp_uart.c
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_bsp_uart BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
+
+add_executable(test_app_link test_app_link.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_app_link COMMAND test_app_link)
+
 add_executable(test_common_and_app test_common_and_app.c
     ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
     ../Common/common_time.c ../Modules/actuator/actuator.c)
-foreach(scenario normal queue_fault external_fault actuator_fault)
+foreach(scenario normal queue_fault external_fault actuator_fault uart_fault)
     add_test(NAME test_common_and_app_${scenario} COMMAND test_common_and_app ${scenario})
 endforeach()

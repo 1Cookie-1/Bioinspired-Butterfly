@@ -1,0 +1,7 @@
+#ifndef TEST_USART_H
+#define TEST_USART_H
+#include "stm32f1xx_hal.h"
+
+extern UART_HandleTypeDef huart2;
+HAL_StatusTypeDef MX_USART2_UART_Init(void);
+#endif

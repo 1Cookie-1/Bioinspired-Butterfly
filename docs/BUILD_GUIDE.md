@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 脚本直接调用 CTest，保证与手动 CTest 范围一致，任何配置/构建/测试非零退出码均失败。PowerShell 7 环境可用 `pwsh -File tests/run_tests.ps1`。如 MinGW 不可用，使用 `-Generator Ninja -BuildDir build/pc-tests-ninja`；不同生成器使用独立构建目录。
 
-测试覆盖：错误码、状态机 5×4 迁移矩阵/非法状态事件、首因锁存、队列满/环形边界/停止优先；时间零差/最大差/32 位回绕；调度边界/长延迟无补跑、LED 节奏；应用各阶段失败（含 Servo 初始化失败）/停止错误/调度错误传播；执行器回调表生命周期、重复注册、授权/初始化/故障约束；PWM 预装载与有效 CCR 分离、自然/强制更新、等待超时、部分启动失败回退、单通道停止失败继续处理；单路停止或启动失败时另一路 CCER/CEN/CNT 与有效脉宽保持、停止后重启不超时；舵机 LEFT/RIGHT 映射、独立运行状态、重复启停、先设脉宽再启动、停止后重启不沿用旧有效值、脉宽边界、非法编号与底层失败注入。所有测试使用软件替身，不链接真实 STM32 HAL；PWM 使用 tests/fakes 下的寄存器级模型，模拟所用 TIM3 的预装载/有效 CCR、CCER、CEN、CNT、UIF、通道状态及 HAL PWM Start/Stop 行为。
+测试覆盖：错误码、状态机 5×4 迁移矩阵/非法状态事件、首因锁存、队列满/环形边界/停止优先；时间零差/最大差/32 位回绕；调度边界/长延迟无补跑、LED 节奏；应用各阶段失败（含 Servo、UART 初始化失败与运行期 UART 错误）/停止错误/调度错误传播；执行器回调表生命周期、重复注册、授权/初始化/故障约束；PWM 预装载与有效 CCR 分离、自然/强制更新、等待超时、部分启动失败回退、单通道停止失败继续处理；单路停止或启动失败时另一路 CCER/CEN/CNT 与有效脉宽保持、停止后重启不超时；舵机 LEFT/RIGHT 映射、独立运行状态、重复启停、先设脉宽再启动、停止后重启不沿用旧有效值、脉宽边界、非法编号与底层失败注入；USART2 初始化成功/MX 失败/接收挂接失败、NVIC 最后使能、单字节中断接收与重挂、任意字节原样传递、64 字节满/第 65 字节溢出、PE/NE/FE/ORE、重挂失败、Abort 及主循环 32 字节有界消费。所有测试使用软件替身，不链接真实 STM32 HAL；PWM 与 UART 替身只模拟所用外设语义。
 
 ## 当前构建结果
 
@@ -59,14 +59,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 10140 B (15.47%) | 12 B | 204 B | 1536 B | 1752 B (8.55%) |
-| Release | 5980 B (9.12%) | 12 B | 200 B | 1540 B | 1752 B (8.55%) |
+| Debug | 16004 B (24.42%) | 12 B | 352 B | 1540 B | 1904 B (9.30%) |
+| Release | 8996 B (13.73%) | 12 B | 348 B | 1536 B | 1896 B (9.26%) |
 
-上表为第二阶段舵机基础控制接入后，在仓库外临时目录用 CMake 4.5.0、MinGW Makefiles、ARM GNU GCC 16.2.0 对 Debug/Release 全量重新编译的实测值。Flash = `.text + .rodata + .data + ...` 的加载占用；RAM 链接占用为链接器输出的 `.data + .bss`（其 `.bss` 含 NOLOAD 的 `._user_heap_stack` 预留）。Heap/Stack 配置未改变，仍为 512 B / 1024 B；预留不代表实测运行栈峰值或可用于飞控的容量，不将 ELF 调试节计入 Flash。未改变链接脚本或容量配置。
+上表为第三阶段 USART2 蓝牙基础接收接入后，在仓库外临时目录用 CMake 4.5.0、MinGW Makefiles、ARM GNU GCC 16.2.0 对 Debug/Release 全量重新编译的实测值。Flash = `.text + .rodata + .data + ...` 的加载占用；RAM 链接占用为链接器输出的 `.data + .bss`（其 `.bss` 含 NOLOAD 的 `._user_heap_stack` 预留）。Heap/Stack 配置未改变，仍为 512 B / 1024 B；预留不代表实测运行栈峰值或可用于飞控的容量，不将 ELF 调试节计入 Flash。未改变链接脚本或容量配置。
 
-PC 测试：9 个可执行目标、32 个 CTest 场景、1343 项断言全部通过（第二阶段 HAL Stop 补充复验）；其中 `test_bsp_pwm` 303 项、`test_servo` 314 项断言。PowerShell 脚本执行相同 32 个场景。本轮没有实物测试。
+PC 测试：11 个可执行目标、37 个 CTest 场景、1687 项断言全部通过（第三阶段 USART2 接入复验）；其中新增 `test_bsp_uart` 250 项、`test_app_link` 36 项断言。PowerShell 脚本执行相同 37 个场景。本轮没有实物测试。
 
-GNU ld 入口核验：实际 Ninja 链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
+GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 
 当前仓库 HAL 对合法 TIM 通道的 `HAL_TIM_PWM_Stop()` 直接返回 HAL_OK；停止失败注入验证的是 BSP 错误处理契约及后续实现变化时的行为，不是已复现的当前 HAL 停止故障。主机替身按 HAL/参考语义建模预装载、计数器、CCER/CEN 和更新事件，以验证软件期望；它不能证明真实 MCU 寄存器时序、电平和外部输出切断效果。
 

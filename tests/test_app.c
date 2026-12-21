@@ -4,17 +4,19 @@
 #include "bsp_board.h"
 #include "bsp_gpio.h"
 #include "bsp_pwm.h"
+#include "bsp_uart.h"
 #include "bsp_time.h"
 #include "actuator.h"
 #include <string.h>
 
 static const char *stage;
-static int board_calls, pwm_calls, servo_calls, time_calls, gpio_calls, sched_init_calls, sched_run_calls, stop_calls, actuator_latch_calls;
+static int board_calls, pwm_calls, servo_calls, uart_calls, time_calls, gpio_calls, sched_init_calls, sched_run_calls, stop_calls, actuator_latch_calls, uart_abort_calls, link_calls;
 static ErrorCode_e stop_result;
 static TimeMs_t fake_now;
 static ErrorCode_e run_result;
 static ErrorCode_e actuator_stop_result;
-static char order[12];
+static ErrorCode_e link_result;
+static char order[16];
 static unsigned order_count;
 
 static void track(char which) { order[order_count++]=which; }
@@ -23,7 +25,9 @@ ErrorCode_e Bsp_Board_Init(void) { track('B'); ++board_calls; return strcmp(stag
 void Bsp_Board_Idle(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { track('P'); ++pwm_calls; return strcmp(stage,"pwm")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e Servo_Init(void) { track('V'); ++servo_calls; return strcmp(stage,"servo")==0 ? ERR_HW_FAULT : ERR_OK; }
+ErrorCode_e BSP_Uart_Init(void) { track('U'); ++uart_calls; return strcmp(stage,"uart_init")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++stop_calls; return stop_result; }
+ErrorCode_e BSP_Uart_Abort(void) { ++uart_abort_calls; return actuator_stop_result == ERR_BUSY ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_Time_Init(void) { track('T'); ++time_calls; return strcmp(stage,"time")==0 ? ERR_TIMEOUT : ERR_OK; }
 TimeMs_t BSP_Time_GetMs(void) { return fake_now; }
 ErrorCode_e BSP_Gpio_Init(void) { track('G'); ++gpio_calls; return strcmp(stage,"gpio")==0 ? ERR_HW_FAULT : ERR_OK; }
@@ -41,6 +45,7 @@ ErrorCode_e App_Scheduler_Init(void)
     return strcmp(stage,"scheduler")==0 ? ERR_BUSY : ERR_OK;
 }
 ErrorCode_e App_Scheduler_Run(void) { ++sched_run_calls; return run_result; }
+ErrorCode_e App_Link_Poll(void) { ++link_calls; return link_result; }
 ErrorCode_e Actuator_LatchFault(ErrorCode_e code) { (void)code; ++actuator_latch_calls; return actuator_stop_result; }
 ErrorCode_e Actuator_GetFault(void) { return ERR_OK; }
 
@@ -49,6 +54,7 @@ static int run_case(const char *which)
     ErrorCode_e result;
     stage = which;
     stop_result = ERR_OK;
+    link_result = ERR_OK;
     TEST_ASSERT_EQ_INT(App_Loop(), ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(sched_run_calls, 0);
     if (strcmp(which,"early_fault")==0) {
@@ -71,23 +77,45 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(board_calls, 1);
         TEST_ASSERT_EQ_INT(pwm_calls, 1);
         TEST_ASSERT_EQ_INT(servo_calls, 1);
+        TEST_ASSERT_EQ_INT(uart_calls, 1);
         TEST_ASSERT_EQ_INT(time_calls, 1);
         TEST_ASSERT_EQ_INT(gpio_calls, 1);
         TEST_ASSERT_EQ_INT(sched_init_calls, 1);
-        TEST_ASSERT_EQ_STR(order, "BPVTGS");
+        TEST_ASSERT_EQ_STR(order, "BPVUTGS");
         TEST_ASSERT_EQ_INT(App_Init(), ERR_OK);
         TEST_ASSERT_EQ_INT(board_calls, 1);
         TEST_ASSERT_EQ_INT(servo_calls, 1);
+        TEST_ASSERT_EQ_INT(uart_calls, 1);
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_OK);
         TEST_ASSERT_EQ_INT(sched_run_calls, 1);
+        TEST_ASSERT_EQ_INT(link_calls, 1);
         run_result=ERR_BUSY;
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_BUSY);
         TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_SCHEDULER);
         TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_BUSY);
         TEST_ASSERT_EQ_INT(stop_calls, 1);
         TEST_ASSERT_EQ_INT(actuator_latch_calls, 1);
+        TEST_ASSERT_EQ_INT(uart_abort_calls, 1);
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_BUSY);
         TEST_ASSERT_EQ_INT(sched_run_calls, 2);
+        TEST_ASSERT_EQ_INT(link_calls, 1);
+        return 0;
+    }
+    if (strcmp(which,"uart_runtime")==0) {
+        TEST_ASSERT_EQ_INT(result, ERR_OK);
+        TEST_ASSERT_EQ_INT(uart_calls, 1);
+        link_result = ERR_HW_FAULT;
+        TEST_ASSERT_EQ_INT(App_Loop(), ERR_HW_FAULT);
+        TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_ERROR);
+        TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_UART);
+        TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_HW_FAULT);
+        TEST_ASSERT_EQ_INT(sched_run_calls, 1);
+        TEST_ASSERT_EQ_INT(link_calls, 1);
+        TEST_ASSERT_EQ_INT(stop_calls, 1);
+        TEST_ASSERT_EQ_INT(uart_abort_calls, 1);
+        TEST_ASSERT_EQ_INT(App_Loop(), ERR_HW_FAULT);
+        TEST_ASSERT_EQ_INT(sched_run_calls, 1);
+        TEST_ASSERT_EQ_INT(link_calls, 1); /* fault latched: no further consumption */
         return 0;
     }
     if (strcmp(which,"fault")==0) {
@@ -99,6 +127,7 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_EXTERNAL);
         TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_TIMEOUT);
         TEST_ASSERT_EQ_INT(stop_calls, 2);
+        TEST_ASSERT_EQ_INT(uart_abort_calls, 2);
         TEST_ASSERT_EQ_INT(App_GetStopError(), ERR_HW_FAULT);
         TEST_ASSERT_EQ_INT(App_Init(), ERR_TIMEOUT);
         TEST_ASSERT_EQ_INT(board_calls, 1);
@@ -112,6 +141,7 @@ static int run_case(const char *which)
     App_FaultSource_e source = strcmp(which,"board")==0 ? APP_FAULT_BOARD_INIT :
                                strcmp(which,"pwm")==0 ? APP_FAULT_PWM_INIT :
                                strcmp(which,"servo")==0 ? APP_FAULT_SERVO_INIT :
+                               strcmp(which,"uart_init")==0 ? APP_FAULT_UART_INIT :
                                strcmp(which,"time")==0 ? APP_FAULT_TIME_INIT :
                                strcmp(which,"gpio")==0 ? APP_FAULT_GPIO_INIT :
                                strcmp(which,"scheduler")==0 ? APP_FAULT_SCHEDULER_INIT : APP_FAULT_STATE;
@@ -127,11 +157,19 @@ static int run_case(const char *which)
     if (strcmp(which,"board")==0) {
         TEST_ASSERT_EQ_INT(pwm_calls, 0);
         TEST_ASSERT_EQ_INT(servo_calls, 0);
+        TEST_ASSERT_EQ_INT(uart_calls, 0);
         TEST_ASSERT_EQ_INT(time_calls, 0);
     } else if (strcmp(which,"pwm")==0) {
         TEST_ASSERT_EQ_INT(servo_calls, 0);
+        TEST_ASSERT_EQ_INT(uart_calls, 0);
         TEST_ASSERT_EQ_INT(time_calls, 0);
     } else if (strcmp(which,"servo")==0) {
+        TEST_ASSERT_EQ_INT(uart_calls, 0);
+        TEST_ASSERT_EQ_INT(time_calls, 0);
+        TEST_ASSERT_EQ_INT(gpio_calls, 0);
+        TEST_ASSERT_EQ_INT(sched_init_calls, 0);
+    } else if (strcmp(which,"uart_init")==0) {
+        TEST_ASSERT_EQ_INT(uart_calls, 1);
         TEST_ASSERT_EQ_INT(time_calls, 0);
         TEST_ASSERT_EQ_INT(gpio_calls, 0);
         TEST_ASSERT_EQ_INT(sched_init_calls, 0);
