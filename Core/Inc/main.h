@@ -61,8 +61,8 @@ void Error_Handler(void);
 #define LED_GPIO_Port GPIOC
 #define BLUE_TEETH_TX_Pin GPIO_PIN_2
 #define BLUE_TEETH_TX_GPIO_Port GPIOA
-#define BULE_TEETH_RX_Pin GPIO_PIN_3
-#define BULE_TEETH_RX_GPIO_Port GPIOA
+#define BLUE_TEETH_RX_Pin GPIO_PIN_3
+#define BLUE_TEETH_RX_GPIO_Port GPIOA
 #define SERVO_LEFT_Pin GPIO_PIN_6
 #define SERVO_LEFT_GPIO_Port GPIOA
 #define SERVO_RIGHT_Pin GPIO_PIN_7
