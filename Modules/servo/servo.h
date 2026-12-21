@@ -32,6 +32,9 @@ typedef enum {
     SERVO_ID_COUNT = 2
 } Servo_Id_e;
 
+#define SERVO_CHANNEL_MASK(id) (1UL << (unsigned)(id))
+#define SERVO_CHANNELS_ALL     ((1UL << (unsigned)SERVO_ID_COUNT) - 1UL)
+
 /**
  * @brief  初始化舵机模块并确保左右舵机通道处于停止状态。
  *         只调用两个舵机通道的单通道停止接口，不启动任何通道，也不操作
@@ -58,6 +61,16 @@ ErrorCode_e Servo_Init(void);
  *         时未重新预设则从零脉宽开始，不会恢复停止前的有效值。
  */
 ErrorCode_e Servo_Start(Servo_Id_e servo);
+
+/**
+ * @brief  非阻塞地请求启动一组逻辑舵机；供执行管理层的主循环 Poll。
+ *         掩码 bit 对应 Servo_Id_e；仅已初始化且掩码合法时调用 BSP 批量接口。
+ * @return ERR_OK 请求通道已使能；ERR_BUSY 已登记/等待 TIM3 自然更新；
+ *         ERR_TIMEOUT 等待超时；其他底层错误。仅确认成功的通道置运行状态。
+ * @note   与 Servo_Start 一样不追踪有效目标，调用者必须先成功设置非零 CCR；
+ *         执行管理层负责该前置条件。等待中每次以同一 mask 重试，不用忙等。
+ */
+ErrorCode_e Servo_TryStartChannels(uint32_t channel_mask);
 
 /**
  * @brief  停止指定逻辑舵机对应的 PWM 通道，只调用单通道停止接口。

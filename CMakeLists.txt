@@ -59,6 +59,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Modules/actuator/actuator.c
     Modules/protocol/command_parser.c
     Modules/servo/servo.c
+    Modules/servo_control/servo_control.c
 )
 
 # Add include paths
@@ -74,6 +75,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     Modules/actuator
     Modules/protocol
     Modules/servo
+    Modules/servo_control
 )
 
 # Add project symbols (macros)

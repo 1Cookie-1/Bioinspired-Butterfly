@@ -18,6 +18,7 @@ Application ──> BSP ──> Core / Drivers (HAL)
 Modules/actuator ──> Common
 Modules/servo ──> BSP/bsp_pwm
 Application/app_link ──> Modules/protocol/command_parser（纯逻辑，无 HAL）
+Application/app_link ──> Modules/servo_control ──> Modules/servo ──> BSP/bsp_pwm
 Application/app_link ──> BSP/bsp_uart ──> USART2 RX/TX 中断 / USART1 调试 TX 中断
 Control ──> 仅记录后续算法准入条件，本阶段无代码
 ```
@@ -33,14 +34,14 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 ## 固件启动与安全行为
 
 - 采用 GNU ld 的 `--wrap=main`：启动文件 `startup_stm32f103xb.s` 对 `main` 的调用被重定向到 `Application/app_entry.c` 的 `__wrap_main`，因此无需改写 `main` 入口；`main.c` 仅随 `.ioc` 更新外设初始化列表。
-- `__wrap_main` 调用 `App_Init()`：状态机冷启动 → `Bsp_Board_Init()`（HAL/时钟/生成外设初始化，TIM3 就绪后立即停止 PWM）→ PWM 停止检查 → `Servo_Init`（只停止并准备 CH1/CH2，不启动）→ `BSP_Uart_Init`（调用 USART2 生成配置、挂接单字节中断接收、准备响应发送队列、最后使能 NVIC）→ `BSP_DebugUart_Init`（调用 USART1 生成配置、运行时配置并最后使能 NVIC，仅发送）→ 时间/GPIO 软件接口 → 调度器 → 同步 INIT_DONE 进入 IDLE。成功后循环 `App_Loop()`（调度器 → 推进两个发送队列 → 有界消费蓝牙字节 → 原始字节复制到 USART1 调试队列并喂入有界文本行解析器；仅 LF 成行后把 ASCII 响应排入原 USART2 非阻塞发送队列 → `Bsp_Board_Idle()` WFI）。任一步返回失败时锁存故障，入口只等待，不运行正常调度器。
-- 故障先保存来源和原始错误码，再撤销执行器许可、遍历已注册停止回调并停止 PWM，最后调用 `BSP_Uart_Abort` 同时取消 USART2 接收/Echo 发送。停止错误另存 `App_GetStopError()`，不覆盖首因。PWM 单通道停止失败仍尝试其余通道并清零全部 CCR；未初始化的 TIM3 不访问寄存器。
-- 应用初始化调用 `Servo_Init()`、`BSP_Uart_Init()`、`BSP_DebugUart_Init()`，失败分别以 `APP_FAULT_SERVO_INIT`、`APP_FAULT_UART_INIT`、`APP_FAULT_DEBUG_INIT` 进入同一故障边界；主循环从链路取得运行时 USART2 RX 或响应 TX 错误以 `APP_FAULT_UART` 锁存。响应发送队列满锁存 `ERR_BUSY`，发送失败锁存 `ERR_HW_FAULT`，不会静默丢响应字节后继续声称已回复。调试发送的运行期错误独立锁存在调试 BSP，不阻断 USART2 或舵机路径。`Modules/protocol` 只把行解析为命令意图/数值或错误，不调用 Servo、Actuator、PWM，不迁移 App 状态；`OK,PARSED` 不代表任何执行成功。应用仍没有调用 `BSP_Pwm_Start()`、`BSP_Pwm_StartChannel()` 或 `Servo_Start()`，也未授予执行器许可。`Actuator_Enable()` 要求已注册、成功初始化、明确授权、无锁存故障且有停止回调。注册表复制回调描述结构，拒绝重复注册；Actuator 表仍只有通用接口逻辑，未注册具体驱动。`Modules/servo` 已接入 `App_Init`，但调度器不启动也不更新舵机。
+- `__wrap_main` 调用 `App_Init()`：状态机冷启动 → `Bsp_Board_Init()`（HAL/时钟/生成外设初始化，TIM3 就绪后立即停止 PWM）→ PWM 停止检查 → `ServoControl_Init`（内部调用 `Servo_Init`，只停止/准备 CH1/CH2，不启动）→ `BSP_Uart_Init` → `BSP_DebugUart_Init` → 时间/GPIO → 调度器 → INIT_DONE 进入 IDLE。`App_Loop` 先 `ServoControl_Poll` 推进非阻塞启动，再调度器、App_Link（推进 UART TX、有界消费 RX；原始字节进 USART1 调试并解析；P 回 PONG；合法 L/R/B/S 交 `ServoControl_Execute`，执行层按默认禁用的安全配置决定是否访问 Servo；UART 响应仍为语法确认）再 `Bsp_Board_Idle()` WFI。执行层硬件失败以 `APP_FAULT_SERVO_EXEC` 进入同一故障停机。
+- 故障先保存来源和原始错误码，再撤销执行器许可、调用 `ServoControl_HandleFault` 经 Servo 尝试停两路并同步每路状态、停止 PWM，最后 `BSP_Uart_Abort` 同时取消 USART2 接收/响应发送。停止错误另存 `App_GetStopError()`，不覆盖首因。PWM 单通道停止失败仍尝试其余通道并清零全部 CCR；未初始化的 TIM3 不访问寄存器。
+- 应用初始化经 `ServoControl_Init()` 调用 Servo；主循环从链路取得运行时 USART2 RX/响应 TX 错误以 `APP_FAULT_UART`，执行层锁存错误由 App 检查以 `APP_FAULT_SERVO_EXEC`。`Modules/protocol` 仍只把行解析为意图/数值或错误，不访问 Servo/PWM；`App_Link` 只调用 `ServoControl_Execute`，不直接调用 Servo 或 BSP PWM。`ServoControl` 默认安全配置禁用，拒绝全部运动动作且不改 PWM；S 始终可经管理动作真实停两路。启用的测试夹具不是生产配置。`OK,PARSED` 不代表实际执行成功或到位。专用两通道执行层不向通用 Actuator 单实例 SERVO 槽注册，避免通道混淆；Actuator 自身仍未注册具体驱动。状态机命令仍不使能舵机。
 - 状态机为纯逻辑（`INIT / IDLE / READY / RUNNING / ERROR`），当前只影响 LED 指示，不直接使能执行器。软件关闭 PWM 不等于证明外部电路进入安全电平，仍需板上实测。
 - 状态机普通队列容量 8。FAULT 同步锁存，不入队；STOP 清空旧事件并设置独立优先标志，停止处理前拒绝新的普通事件。INIT/IDLE 的 STOP 幂等，ERROR 不受普通事件影响。无效参数报错；非法迁移返回错误，由调度器/应用转入故障停机；非法状态直接锁存。
 - `App_State_Init()` 重复调用不会复位状态/首因；`App_Init()` 成功后重复调用为幂等，失败后不可恢复。唯一恢复路径是 MCU 复位（重新初始化静态存储）；没有运行时清故障 API。
 - 状态机启动/停止请求需由后续确认的遥控或授权来源投递，本阶段无触发源，状态只影响 LED 指示。周期任务每轮最多执行一次，长时间延迟不积压补跑；两次观测实际间隔须小于 2^32 ms。
-- 状态机、舵机、执行器、UART 缓冲消费与命令解析仅用于主循环上下文。USART2 ISR 是 RX 环唯一生产者，主循环是唯一消费者，交接使用 volatile 索引和 volatile 元素；USART2/1 的发送 ISR 仅由 HAL 状态机装载/完成单字节并更新各自 busy/completed 等状态，不访问 RX 环、不调用解析器、状态机、Servo、Actuator 或 App_Link。两个发送环的 head/tail/count/dropped 只由主循环读写，HAL 只从各自静态单字节暂存发送；解析器的静态行缓冲也只由主循环按实际 RX 字节逐一推进，不在 ISR/中断中执行。USART2 的 TXE/TC 与 RXNE 共用原 USART2 IRQ，NVIC 仍为 1/0。FAULT 事件的停止调用由当次/下一次 `App_Loop()` 故障边界执行；要求同步发起停机的调用方应使用 `App_Fault_Handler(source, reason)`，实际停止效果仍需硬件确认。故障后入口停止正常调度，未承诺故障 LED 持续闪烁。
+- 状态机、ServoControl、Servo、执行器、UART 缓冲消费与解析仅主循环上下文使用，无并发命令执行；BSP PWM 的自然更新等待被拆为 TryStart/`ServoControl_Poll`，不在主循环忙等。USART ISR 不调用执行层/Servo。FAULT 事件的停止调用由当次/下一次 `App_Loop()` 故障边界执行；实际停止效果仍需硬件确认。故障后正常调度停止，未承诺故障 LED 持续闪烁。
 - 限制：USART1/USART2 初始化已返回状态；其他生成的 `SystemClock_Config()`/`MX_*_Init()` 仍返回 void，内部失败会进入 Core `Error_Handler()` 死循环，不能返回应用首因，不将该情况当作已覆盖的正常错误传播。
 
 ## MCU 与资源核对
@@ -53,9 +54,9 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 
 ## 构建与验证状态
 
-- 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第六阶段实测值见 `BUILD_GUIDE.md`。
+- 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC 端 15 个可执行测试目标，覆盖错误码、状态机全迁移矩阵/队列、执行器约束、时间边界、应用失败注入、调度器/LED 刷新、PWM/舵机、USART2 初始化/中断接收/错误/溢出、USART1 非阻塞发送/队列/BUSY/失败、主循环镜像、USART2 非阻塞发送 FIFO/BUSY/队满/发送错误/并发 RX 故障、有界 ASCII 解析及 App 响应集成组合路径。最新数量及实测资源见 `BUILD_GUIDE.md`。不链接真实 HAL；无真实板卡、蓝牙模块、USB-TTL、逻辑分析仪或飞行测试结论。
+- PC 端 18 个可执行目标，新增默认禁用/测试夹具启用执行层及协议集成测试，覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM 回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
 
 ## 当前文件清单
 
@@ -80,10 +81,11 @@ Modules/
   actuator/actuator.c  actuator/actuator.h
   protocol/command_parser.c  protocol/command_parser.h
   servo/servo.c        servo/servo.h
+  servo_control/servo_control.c  servo_control/servo_control.h
 tests/
   CMakeLists.txt  run_tests.ps1
   test_framework.h  test_error_code.c  test_app_state.c  test_actuator.c  test_common_time.c
-  test_app.c  test_app_scheduler.c  test_app_link.c  test_bsp_pwm.c  test_bsp_uart.c  test_uart_debug.c  test_uart_echo.c  test_command_parser.c  test_app_protocol.c  test_servo.c  test_common_and_app.c
+  test_app.c  test_app_scheduler.c  test_app_link.c  test_bsp_pwm.c  test_bsp_uart.c  test_uart_debug.c  test_uart_echo.c  test_command_parser.c  test_app_protocol.c  test_servo.c  test_servo_control.c  test_servo_command_integration.c  test_common_and_app.c
   fakes/stm32f1xx_hal.h  fakes/pwm_hal_fake.c  fakes/uart_hal_fake.c  fakes/tim.h  fakes/usart.h
 docs/
   ARCHITECTURE.md  MODULES.md  HARDWARE_TODO.md  BUILD_GUIDE.md

@@ -19,7 +19,10 @@ ErrorCode_e BSP_Gpio_Init(void) { return ERR_OK; }
 void BSP_Led_On(void) {}
 void BSP_Led_Off(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { return ERR_OK; }
-ErrorCode_e Servo_Init(void) { ++servo_inits; return ERR_OK; }
+ErrorCode_e ServoControl_Init(void) { ++servo_inits; return ERR_OK; }
+ErrorCode_e ServoControl_Poll(void) { return ERR_OK; }
+ErrorCode_e ServoControl_GetFault(void) { return ERR_OK; }
+ErrorCode_e ServoControl_HandleFault(ErrorCode_e reason) { (void)reason; return ERR_OK; }
 ErrorCode_e BSP_Uart_Init(void) { ++uart_inits; return ERR_OK; }
 ErrorCode_e BSP_DebugUart_Init(void) { ++debug_inits; return ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++pwm_stops; return ERR_OK; }

@@ -24,7 +24,10 @@ static void track(char which) { order[order_count++]=which; }
 ErrorCode_e Bsp_Board_Init(void) { track('B'); ++board_calls; return strcmp(stage,"board")==0 ? ERR_HW_FAULT : ERR_OK; }
 void Bsp_Board_Idle(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { track('P'); ++pwm_calls; return strcmp(stage,"pwm")==0 ? ERR_HW_FAULT : ERR_OK; }
-ErrorCode_e Servo_Init(void) { track('V'); ++servo_calls; return strcmp(stage,"servo")==0 ? ERR_HW_FAULT : ERR_OK; }
+ErrorCode_e ServoControl_Init(void) { track('V'); ++servo_calls; return strcmp(stage,"servo")==0 ? ERR_HW_FAULT : ERR_OK; }
+ErrorCode_e ServoControl_Poll(void) { return ERR_OK; }
+ErrorCode_e ServoControl_GetFault(void) { return ERR_OK; }
+ErrorCode_e ServoControl_HandleFault(ErrorCode_e reason) { (void)reason; return ERR_OK; }
 ErrorCode_e BSP_Uart_Init(void) { track('U'); ++uart_calls; return strcmp(stage,"uart_init")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_DebugUart_Init(void) { track('D'); ++debug_calls; return strcmp(stage,"debug_init")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++stop_calls; return stop_result; }

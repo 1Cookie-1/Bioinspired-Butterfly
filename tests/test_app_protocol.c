@@ -2,6 +2,7 @@
 #include "app_link.h"
 #include "bsp_uart.h"
 #include "command_parser.h"
+#include "servo_control.h"
 #include "stm32f1xx_hal.h"
 #include "usart.h"
 #include <string.h>
@@ -123,6 +124,9 @@ int main(void)
     char oversized_line[84];
 
     fake_uart_reset();
+    fake_pwm_reset();
+    fake_pwm_make_ready();
+    TEST_ASSERT_EQ_INT(ServoControl_Init(), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_DebugUart_Init(), ERR_OK);
     TEST_ASSERT_EQ_INT(App_Link_GetRxCount(), 0U);
@@ -211,6 +215,17 @@ int main(void)
     oversized_line[sizeof(oversized_line) - 1U] = '\0';
     run_line(oversized_line, "ERR,COMMAND\r\n");
     run_line("R42\r\n", "OK,PARSED\r\n");
+
+    /* 生产默认：即使成功解析合法 L/R/B/S，也绝不启动/写入或改变 PWM。 */
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_ever_start_mask, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
 
     /* 接收硬件错误仍由原 BSP 路径返回；调试通道保持独立。 */
     fake_uart_inject_error(HAL_UART_ERROR_FE);

@@ -59,6 +59,31 @@ ErrorCode_e Servo_Start(Servo_Id_e servo)
     return result;
 }
 
+ErrorCode_e Servo_TryStartChannels(uint32_t channel_mask)
+{
+    uint32_t bsp_mask = 0U;
+    uint32_t requested = channel_mask;
+    ErrorCode_e result;
+
+    if (channel_mask == 0U || (channel_mask & ~SERVO_CHANNELS_ALL) != 0U) {
+        return ERR_INVALID_PARAM;
+    }
+    if (!s_initialized) { return ERR_INVALID_STATE; }
+
+    for (unsigned i = 0U; i < (unsigned)SERVO_ID_COUNT; ++i) {
+        if ((channel_mask & SERVO_CHANNEL_MASK(i)) != 0U) {
+            bsp_mask |= BSP_PWM_CHANNEL_MASK(s_pwm_channel[i]);
+        }
+    }
+    result = BSP_Pwm_TryStartChannels(bsp_mask);
+    if (result == ERR_OK) {
+        for (unsigned i = 0U; i < (unsigned)SERVO_ID_COUNT; ++i) {
+            if ((requested & SERVO_CHANNEL_MASK(i)) != 0U) { s_running[i] = true; }
+        }
+    }
+    return result;
+}
+
 ErrorCode_e Servo_Stop(Servo_Id_e servo)
 {
     /* 停止不依赖初始化状态，便于在初始化前或故障路径中安全关闭。 */

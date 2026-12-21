@@ -16,23 +16,24 @@
 | `Application/app_scheduler.*` | 固定周期调度、时间回绕、无积压补跑、按状态指示 LED | **已实现**（PC 测试；状态触发源待确认） |
 | `Application/app.*`、`app_entry.c` | 初始化错误传播、首因锁存、故障停止驱动/PWM、阻止失败后调度；在 UART BSP 后调用 `BSP_DebugUart_Init` 并单独记录 `APP_FAULT_DEBUG_INIT` | **已实现**（PC 失败注入/组合测试；其他生成代码内部死循环边界仍存在） |
 | `Modules/protocol/command_parser.*` | 纯逻辑有界 ASCII 流式行解析：最多 32 命令字符，LF/CRLF、P/L/R/B/S、uint32_t 十进制检查、空/未知/多余/非法/溢出错误、超长丢弃到 LF 后恢复；只输出意图和值，无 HAL/Servo/Actuator 依赖 | **已实现并通过 PC 测试**；不执行任何舵机动作 |
-| `Application/app_link.*` | 主循环侧 UART 消费：先推进 TX 队列并查锁存错误，再每轮最多取走 `APP_LINK_RX_BUDGET`=32 字节并累计诊断计数；原始字节复制到 USART1 调试队列并喂入有界解析器，仅 LF 成行时把 ASCII 响应排入 USART2 发送队列；不等待数据、不调用舵机 | **已实现**（PC 测试；响应仅确认已解析，实际驱动待后续安全层） |
+| `Modules/servo_control/servo_control.*` | 专用双通道执行管理：安全范围门控、预设有效目标、不启动于未预设、左右独立、非阻塞批量启动 Poll、S 停两路、启停/设值失败锁存并回同步；不直接访问 HAL/PWM | **已实现并通过主机测试**；生产安全范围默认禁用，实际动作未验收 |
+| `Application/app_link.*` | UART 消费/调试镜像/解析后分派：原始字节仍复制到 USART1；P 仅回 PONG 不调执行层；合法 L/R/B/S 调 `ServoControl_Execute`，硬件执行错误返回 App；语法/安全拒绝/待启动仍只回原 `OK,PARSED` | **已实现**（默认安全配置下不运动；文本响应不证明执行成功） |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |
 | `Common/error_code.*` | 统一错误码枚举与名称字符串 | **已实现**（有 PC 测试） |
 | `Config/hardware_config.h` | MCU 时钟、LED/TIM3 引脚与外设参数集中记录（原理图已确认） | **已实现** |
-| `Config/app_config.h` | 主循环节拍、状态/LED 周期、单轮 UART 消费预算 | **已实现**（后续按需调整） |
+| `Config/app_config.h`、`Config/servo_safety_config.h` | 应用节拍/预算；舵机安全范围默认关闭且上下限0，必须人工确认后显式启用；测试夹具可覆盖但不等于生产安全值 | **已实现**（真实安全范围未知） |
 | `Modules/motor`、`sensor`、`remote` | 暂无具体功能，等硬件/协议资料后建立 | **未实现 / 待硬件确认** |
 | `Control/`（扑翼、姿态、PID、估计） | 不虚构机械模型或控制参数，仅记录准入条件 | **未实现 / 待模型与数据** |
-| `tests/` | 15 个可执行目标，覆盖应用/调度/故障传播/状态/执行器/时间/PWM/舵机/USART2 接收、USART1 FIFO/BUSY/完成/队列满/错误隔离、USART2 非阻塞发送与并发故障、ASCII 解析及响应集成 | **已实现**；CTest 与 PowerShell 同一范围，实物行为 **待测试** |
+| `tests/` | 18 个可执行目标，新增默认禁用/启用夹具执行层、协议到假PWM执行集成；保持原 UART/舵机/PWM/状态机回归 | **已实现**；仅主机替身，实物行为 **待测试** |
 
 ## 当前安全路径
 
 1. `App_Init()` 内调用 `Bsp_Board_Init()`；TIM3 初始化完成后立即尝试停止四路 PWM。
 2. PWM/舵机接口/USART2/USART1 调试发送/时间/GPIO/调度器按依赖初始化，全部成功后才同步 INIT → IDLE。`Servo_Init` 只停止并准备 CH1/CH2；`BSP_Uart_Init` 调用已返回状态的 `MX_USART2_UART_Init`、挂接接收并准备响应发送队列；`BSP_DebugUart_Init` 调用已返回状态的 `MX_USART1_UART_Init`，配置优先级 2/0 并使能 `USART1_IRQn`。任一失败进入统一故障处理；应用不会自动启动舵机。
-3. 应用代码没有调用 `BSP_Pwm_Start()`、`BSP_Pwm_StartChannel()` 或 `Servo_Start()`，也没有启动许可来源，应用不会使能执行器；`Modules/servo` 仍只能由外部显式调用启动或写脉宽。
+3. L/R/B 仅经 `ServoControl_Execute` 才可能到达 Servo；生产默认 `SERVO_SAFETY_RANGE_ENABLED=0` 时三者均被拒绝、不写 PWM。启用经人工确认的范围只是软件门控，不是硬件安全认证；S 始终可尝试停两路，P 永不动 Servo。
 4. `App_Fault_Handler(source, reason)` 同步锁存首因，撤销许可并停止已注册驱动、尝试停止 PWM、调用 `BSP_Uart_Abort` 同时停止 USART2 接收和响应发送；保留独立停止错误。ERROR 仅 MCU 复位清除，重复 Init 不能清除。
-5. 状态机当前的启动/停止仅改变 LED 指示，不影响执行器输出；收到蓝牙字节也不会迁移状态或调用舵机。
+5. 状态机当前的启动/停止仅改变 LED 指示，不影响舵机；蓝牙指令映射到专用执行层，不迁移 App 状态也不经过通用 Actuator 单槽注册。
 6. `Modules/servo` 的初始化只停止 CH1/CH2，不启动通道；左右舵机经逻辑编号独立操作并分别记录运行状态。重复启动已运行的一路返回成功且不访问 BSP；重复停止安全，失败不清除运行状态并可由上层重试。它不包含角度映射或摆动逻辑，`Servo_SetPulseUs` 只校验定时器比较窗口 1..`HW_PWM_TIM_PERIOD`，不采用商品页的 500–2500 µs 作为正式范围。产品参数、供电/电流、机械限位与脉宽→角度关系仍待正式数据手册和实测确认。
 
 ### PWM 预装载与有效值
@@ -51,7 +52,7 @@
 - `USART2_IRQHandler → BSP_Uart_IrqHandler → HAL_UART_IRQHandler`。`HAL_UART_RxCpltCallback` 只读取已收到的 `s_rx_byte`、送入 64 字节 SPSC 环形缓冲并调用 `HAL_UART_Receive_IT` 重挂下一字节；不在 ISR 内解析、迁移状态、调用 Servo 或执行命令。
 - 环形缓冲数组为 64+1 槽，head 仅 ISR 写、tail 仅主循环写。满时丢弃新到字节、不覆盖未读数据，锁存 `ERR_BUSY` 并禁用 USART2 NVIC；不再重挂该字节。`HAL_UART_ErrorCallback` 将 HAL 报告的 PE/NE/FE/ORE 统一锁存为 `ERR_HW_FAULT` 并禁用 NVIC；重挂 `HAL_UART_Receive_IT` 失败同样锁存 `ERR_HW_FAULT`。首个错误不覆盖。
 - `BSP_Uart_GetError` 查询锁存错误；`BSP_Uart_ReadByte` 仅主循环调用，不等待，正常取尽返回 `ERR_NOT_FOUND`，锁存错误后拒绝继续取数据。`BSP_Uart_Abort` 禁用 NVIC、调用 `HAL_UART_AbortReceive`、丢弃缓冲并可重复调用；保留错误码供诊断。
-- `App_Loop` 在调度器后调用 `App_Link_Poll`，先推进 USART2 响应与 USART1 调试两个发送队列，再检查 USART2 错误，每轮最多取走 32 字节并累计诊断计数；无数据立即返回。每个成功取出的字节先原样送入 `BSP_DebugUart_WriteByte`，再喂入有界解析器；只有收到 LF 才产生响应，经 `BSP_Uart_WriteByte` 排入 USART2 并检查结果，发送错误立即返回给 App。USART2 运行期错误由 App 锁存 `APP_FAULT_UART`，停止 PWM、撤销执行器许可并 Abort USART2 收发；解析响应不调用舵机或迁移状态。
+- `App_Loop` 每轮先 `ServoControl_Poll` 推进非阻塞启动，在调度器后调用 `App_Link_Poll`：推进 UART TX、检查 USART2 错误、有界取 RX 并镜像/解析；LF 后才处理 L/R/B/S，合法运动指令交给专用执行层，再排队语法响应。USART2 运行期错误由 App 锁存 `APP_FAULT_UART` 并停机；执行层故障由 `APP_FAULT_SERVO_EXEC` 检查进入同一停机边界。解析与执行不迁移状态机。
 - 所有 8 位值在字节传输层都是合法载荷，但应用协议只接受指定 ASCII 行语法。无效字节不触发舵机动作，按所在位置返回 `ERR,COMMAND` 或 `ERR,PARAM`。已处理物理错误（PE/NE/FE/ORE）、重新挂接失败、RX 软件环/响应 TX 队列满和发送失败。文本指令的帧格式/解析已实现有限子集；校验、重传、超时断链及自动重同步未实现。USART1 单向原始 RX 调试输出与 USART2 响应是两条独立队列。
 
 ### 短指令解析与响应格式
@@ -59,8 +60,16 @@
 - `Command_Parser_t` 由 `App_Link_Poll` 主循环持有并逐字节推进；最多保存 32 个命令字符，内部另留 1 字节给 CRLF 的可选 `\r`。`\n` 是结束符，紧邻其前的一个 `\r` 被忽略；孤立的 `\r` 属于非法字符。未到 LF 不产生响应，跨多次 Poll/多次 UART 接收的字节在同一解析上下文延续。
 - 合法语法：`P`、`S` 必须单独成行；`L数字`、`R数字`、`B数字` 必须有至少一位 ASCII `0..9`，无符号十进制值必须在 `uint32_t` 范围。参数仅为存储表示范围，解析器不规定舵机行程/安全脉宽：0、1500、2500、4294967295 等合法数字都只标记语法成功，不存在“1500 已确认安全”的假设。
 - 空行、未知/小写命令、`P`/`S` 后附内容、超长行（超过 32 命令字符）返回 `COMMAND_PARSE_ERR_COMMAND`；参数缺失、任意非数字（含多余分隔符、空格、符号、字母、第二个参数）或数值溢出返回 `COMMAND_PARSE_ERR_PARAM`。超长行处于 overflow 时继续忽略到 LF，LF 返回错误并清零行上下文，下一行可正常解析。
-- `App_Link_Poll` 把结果映射为 ASCII：OK+PING → `PONG\r\n`；OK+LEFT/RIGHT/BOTH/STOP → `OK,PARSED\r\n`；ERR_COMMAND → `ERR,COMMAND\r\n`；ERR_PARAM → `ERR,PARAM\r\n`。响应以 CRLF 分隔；只使用现有 USART2 非阻塞 `BSP_Uart_WriteByte`/TxCplt 队列，不直接调用阻塞 HAL 或第二个接收消费者。
-- **安全边界：**解析器只返回 `Command_ParseResult_t {status,id,value}`，没有执行回调；`App_Link` 只发送解析确认/错误文本，不调用 `Servo_Start`、`Servo_SetPulseUs`、`Servo_Stop`、`Actuator_*` 或 `BSP_Pwm_*`，不迁移状态机。`OK,PARSED` 不表示脉宽合法/安全、舵机已启动/停止或任何动作成功，后续执行层尚未接入。
+- `App_Link_Poll` 映射语法响应：PING → `PONG\r\n`；语法合法 L/R/B/S → `OK,PARSED\r\n`；解析错误按原文本。对 L/R/B/S，在回复前调用 `ServoControl_Execute`；执行层报告的安全拒绝/待启动不改变文本，真正硬件失败则不回复成功文本并返回 App。响应仍走现有 USART2 非阻塞队列。
+- **执行边界：**解析器仍无执行回调；`App_Link` 不直接调用 `Servo_*`/`BSP_Pwm_*`，只调用 `ServoControl`。生产默认范围禁用时 L/R/B 不动作，S实际停两路；`OK,PARSED` 永远只表示语法成功，不证明安全策略接受、已执行或到位。启用测试夹具范围及预期结果只属于主机测试，不是对真实舵机的许可。
+
+### 舵机执行管理层
+
+- `ServoControl_Init → Servo_Init` 只停止/准备两路并清管理器状态；`ServoControl_Execute` 接收 parser 的 `Command_ParseResult_t`：PING不访问舵机，L/R先校验→预设→非阻塞启动，B先写两路预装载再批量启动，S调用两路 Servo_Stop，不受安全范围开关限制。
+- `Config/servo_safety_config.h` 默认 `SERVO_SAFETY_RANGE_ENABLED=0U`、上下限0，运动/预置/启动全部返回 `ERR_NOT_SUPPORTED` 且不写 PWM；启用时必须通过编译期上下限与定时器窗口检查，闭区间越界返回 `ERR_INVALID_PARAM`。未填商品参数，真实范围仍待确认。
+- 每路状态 `OFF/START_PENDING/RUNNING/FAULTED` 另有 `target_valid/target_us`。Start要求目标有效；运行中仅更新预装载；停止成功清目标，重启前必须重设。硬件失败锁存首因并尝试停两路；停止成功才OFF，失败保留FAULTED，不伪报安全。故障后拒绝 L/R/B，S仍可尝试且不清故障；`App_Fault_Handler` 调 `ServoControl_HandleFault` 同步。
+- `BSP_Pwm_TryStartChannels`/`Servo_TryStartChannels` 是新增非阻塞原语：全部输出禁用时一次UG后批量使能；已有输出运行时登记自然更新等待并立即返回 `ERR_BUSY`，由 `App_Loop` 每轮 `ServoControl_Poll` 推进，超时约41 ms由Tick检查而非忙等。旧同步接口保留原回归；停止会取消 PENDING。硬件失败经 App 检查 `ServoControl_GetFault` 进入 `APP_FAULT_SERVO_EXEC`。
+- 不向通用 Actuator 的单实例 SERVO 槽注册左右两路，避免通道混淆；新的专用管理器和两只显式通道是当前唯一执行路径。无实物反馈，RUNNING只是输出使能状态。
 
 ### USART2 非阻塞发送
 

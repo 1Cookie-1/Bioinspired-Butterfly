@@ -24,6 +24,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/protocol
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../Config
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_board
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_gpio
@@ -69,6 +70,34 @@ add_executable(test_bsp_pwm test_bsp_pwm.c fakes/pwm_hal_fake.c ../BSP/bsp_pwm/b
 target_include_directories(test_bsp_pwm BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_bsp_pwm COMMAND test_bsp_pwm)
 
+set(servo_control_test_sources
+    fakes/pwm_hal_fake.c ../Modules/protocol/command_parser.c
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    ../BSP/bsp_pwm/bsp_pwm.c)
+add_executable(test_servo_control_disabled test_servo_control.c ${servo_control_test_sources})
+target_include_directories(test_servo_control_disabled BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_servo_control_disabled COMMAND test_servo_control_disabled)
+
+add_executable(test_servo_control_enabled test_servo_control.c ${servo_control_test_sources})
+target_include_directories(test_servo_control_enabled BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_servo_control_enabled PRIVATE
+    SERVO_SAFETY_RANGE_ENABLED=1U
+    SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_servo_control_enabled COMMAND test_servo_control_enabled)
+
+add_executable(test_servo_command_integration test_servo_command_integration.c
+    fakes/uart_hal_fake.c fakes/pwm_hal_fake.c
+    ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_servo_command_integration BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_servo_command_integration PRIVATE
+    SERVO_SAFETY_RANGE_ENABLED=1U
+    SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_servo_command_integration COMMAND test_servo_command_integration)
+
 add_executable(test_servo test_servo.c
     fakes/pwm_hal_fake.c ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
 target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
@@ -81,25 +110,27 @@ add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
 
 add_executable(test_app_link test_app_link.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
-    ../BSP/bsp_uart/bsp_uart.c)
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_link COMMAND test_app_link)
 
 add_executable(test_uart_debug test_uart_debug.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
-    ../BSP/bsp_uart/bsp_uart.c)
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_debug COMMAND test_uart_debug)
 
 add_executable(test_uart_echo test_uart_echo.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
-    ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_uart_echo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_echo COMMAND test_uart_echo)
 
 add_executable(test_app_protocol test_app_protocol.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
-    ../BSP/bsp_uart/bsp_uart.c)
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_protocol BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_protocol COMMAND test_app_protocol)
 

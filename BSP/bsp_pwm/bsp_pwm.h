@@ -25,6 +25,9 @@ typedef enum {
     BSP_PWM_CH_COUNT = 4
 } Bsp_Pwm_Channel_e;
 
+/** 通道位掩码：bit0=CH1，bit1=CH2，bit2=CH3，bit3=CH4。 */
+#define BSP_PWM_CHANNEL_MASK(channel) (1UL << (unsigned)(channel))
+
 /**
  * @brief  初始化 PWM，并确保所有通道处于停止（安全关闭）状态。
  *         定时器配置已由 CubeMX MX_TIM3_Init 完成。
@@ -45,6 +48,21 @@ ErrorCode_e BSP_Pwm_Init(void);
  *         属于正常双缓冲更新，在之后的更新事件生效。仅限主循环上下文调用。
  */
 ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel);
+
+/**
+ * @brief  非阻塞地请求启动一组通道；供主循环反复 Poll，不等待自然更新。
+ *         全部输出已关闭时，一次 UG 提交所有预装载值后使能请求通道。
+ *         若有其他输出正在运行，只登记等待并立即返回 ERR_BUSY；下一次自然
+ *         更新后再次调用才使能目标通道。等待期间必须以同一 mask 重试。
+ * @param channel_mask 非零的 BSP_PWM_CHANNEL_MASK(channel) 位组合。
+ * @return ERR_OK 请求通道都已使能；ERR_BUSY 已登记/仍在等待自然更新；
+ *         ERR_TIMEOUT 自首次登记起超过两周期+1 ms，等待取消且目标未使能；
+ *         ERR_HW_FAULT HAL 启动失败并已回退请求通道；ERR_INVALID_PARAM/
+ *         ERR_INVALID_STATE。返回 ERR_BUSY 的调用立即返回、不忙等。
+ * @note   同一时间只允许一个待处理批次；等待期间任何 Stop 会取消等待。
+ *         仅主循环调用；活动输出期间绝不强制 UG。
+ */
+ErrorCode_e BSP_Pwm_TryStartChannels(uint32_t channel_mask);
 
 /**
  * @brief  停止指定 PWM 通道，并撤销其预装载与有效比较值。

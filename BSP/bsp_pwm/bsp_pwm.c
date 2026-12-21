@@ -18,6 +18,12 @@ static const uint32_t s_tim_channel[BSP_PWM_CH_COUNT] = {
  */
 #define PWM_UPDATE_TIMEOUT_MS \
     (2U * (((HW_PWM_TIM_PERIOD + 1U) * HW_PWM_TIM_TICK_US + 999U) / 1000U) + 1U)
+#define PWM_CHANNEL_MASK_ALL \
+    ((1UL << (unsigned)BSP_PWM_CH_COUNT) - 1UL)
+
+/* 异步启动批次只由主循环推进；bit 顺序与 Bsp_Pwm_Channel_e 相同。 */
+static uint32_t s_pending_start_mask;
+static uint32_t s_pending_start_ms;
 
 /* 不访问尚未由 CubeMX 初始化/开启时钟的寄存器。 */
 static bool timer_ready(void)
@@ -76,6 +82,39 @@ static ErrorCode_e commit_preload_on_running_timer(void)
     return ERR_OK;
 }
 
+static uint32_t pending_start_needed(uint32_t channel_mask)
+{
+    uint32_t needed = 0U;
+
+    for (uint32_t i = 0U; i < BSP_PWM_CH_COUNT; ++i) {
+        if ((channel_mask & BSP_PWM_CHANNEL_MASK(i)) != 0U
+            && !channel_output_enabled(s_tim_channel[i])) {
+            needed |= BSP_PWM_CHANNEL_MASK(i);
+        }
+    }
+    return needed;
+}
+
+static ErrorCode_e start_channels_now(uint32_t channel_mask)
+{
+    for (uint32_t i = 0U; i < BSP_PWM_CH_COUNT; ++i) {
+        if ((channel_mask & BSP_PWM_CHANNEL_MASK(i)) == 0U) { continue; }
+        if (HAL_TIM_PWM_Start(&htim3, s_tim_channel[i]) != HAL_OK) {
+            for (uint32_t j = 0U; j < BSP_PWM_CH_COUNT; ++j) {
+                if ((channel_mask & BSP_PWM_CHANNEL_MASK(j)) != 0U) {
+                    (void)HAL_TIM_PWM_Stop(&htim3, s_tim_channel[j]);
+                    __HAL_TIM_SET_COMPARE(&htim3, s_tim_channel[j], 0U);
+                }
+            }
+            if (!any_output_enabled()) {
+                (void)commit_preload_with_outputs_disabled();
+            }
+            return ERR_HW_FAULT;
+        }
+    }
+    return ERR_OK;
+}
+
 ErrorCode_e BSP_Pwm_Init(void)
 {
     /* CubeMX 已配置 TIM3；此处确保通道处于停止状态（安全） */
@@ -89,6 +128,7 @@ ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel)
 
     if (!channel_valid(channel)) { return ERR_INVALID_PARAM; }
     if (!timer_ready()) { return ERR_INVALID_STATE; }
+    s_pending_start_mask = 0U; /* 同步接口与异步批次不能混用。 */
 
     hal_channel = s_tim_channel[channel];
     /* 启动是幂等的：已经输出的通道保持不变，不能让 HAL 的 BUSY 错误触发回退。 */
@@ -118,6 +158,44 @@ ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel)
     return ERR_OK;
 }
 
+ErrorCode_e BSP_Pwm_TryStartChannels(uint32_t channel_mask)
+{
+    uint32_t needed;
+    ErrorCode_e result;
+
+    if (channel_mask == 0U || (channel_mask & ~PWM_CHANNEL_MASK_ALL) != 0U) {
+        return ERR_INVALID_PARAM;
+    }
+    if (!timer_ready()) { return ERR_INVALID_STATE; }
+
+    needed = pending_start_needed(channel_mask);
+    if (needed == 0U) { return ERR_OK; }
+    if (s_pending_start_mask != 0U) {
+        if (s_pending_start_mask != needed) { return ERR_BUSY; }
+        if (__HAL_TIM_GET_FLAG(&htim3, TIM_FLAG_UPDATE) != 0U) {
+            s_pending_start_mask = 0U;
+            return start_channels_now(needed);
+        }
+        if ((HAL_GetTick() - s_pending_start_ms) >= PWM_UPDATE_TIMEOUT_MS) {
+            s_pending_start_mask = 0U;
+            return ERR_TIMEOUT;
+        }
+        return ERR_BUSY;
+    }
+
+    if (!any_output_enabled()) {
+        result = commit_preload_with_outputs_disabled();
+        if (result != ERR_OK) { return result; }
+        return start_channels_now(needed);
+    }
+
+    /* 其他输出活动：从此刻起等下一次自然更新，立即返回主循环。 */
+    __HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);
+    s_pending_start_mask = needed;
+    s_pending_start_ms = HAL_GetTick();
+    return ERR_BUSY;
+}
+
 ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel)
 {
     uint32_t hal_channel;
@@ -126,6 +204,8 @@ ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel)
     if (!channel_valid(channel)) { return ERR_INVALID_PARAM; }
     if (!timer_ready()) { return ERR_INVALID_STATE; }
 
+    /* Stop 是安全清理，取消任何未完成的异步启动批次。 */
+    s_pending_start_mask = 0U;
     hal_channel = s_tim_channel[channel];
     if (HAL_TIM_PWM_Stop(&htim3, hal_channel) != HAL_OK) {
         /*

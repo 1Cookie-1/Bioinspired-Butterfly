@@ -8,6 +8,7 @@
 #include "bsp_uart.h"
 #include "app_link.h"
 #include "servo.h"
+#include "servo_control.h"
 #include "actuator.h"
 #include <stdbool.h>
 
@@ -21,6 +22,9 @@ void App_Fault_Handler(App_FaultSource_e source, ErrorCode_e reason)
     s_ready = false;
     App_State_LatchFault(source, reason); /* Preserve cause before stopping outputs. */
     result = Actuator_LatchFault(App_State_GetFault().code);
+    if (s_stop_error == ERR_OK) { s_stop_error = result; }
+    /* Stop and synchronize both managed servo channels through Servo. */
+    result = ServoControl_HandleFault(App_State_GetFault().code);
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
     /* BSP checks readiness; attempt PWM stop even when driver stop fails. */
     result = BSP_Pwm_Stop();
@@ -52,8 +56,8 @@ ErrorCode_e App_Init(void)
     /* Board stopped PWM. Verify outputs before software dependencies. */
     result = BSP_Pwm_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_PWM_INIT, result); }
-    /* Servo only stops/prepares its two channels here; it never starts them. */
-    result = Servo_Init();
+    /* Execution manager initializes both servo channels and never starts them. */
+    result = ServoControl_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_SERVO_INIT, result); }
     result = BSP_Uart_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_UART_INIT, result); }
@@ -82,6 +86,11 @@ ErrorCode_e App_Loop(void)
     if (Actuator_GetFault() != ERR_OK) {
         return init_failed(APP_FAULT_ACTUATOR, Actuator_GetFault());
     }
+    /* 非阻塞推进等待自然更新的启动事务；不在主循环忙等。 */
+    (void)ServoControl_Poll();
+    if (ServoControl_GetFault() != ERR_OK) {
+        return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
+    }
     result = App_Scheduler_Run();
     if (result != ERR_OK) {
         App_Fault_Handler(APP_FAULT_SCHEDULER, result);
@@ -89,7 +98,13 @@ ErrorCode_e App_Loop(void)
     }
     result = App_Link_Poll();
     if (result != ERR_OK) {
+        if (ServoControl_GetFault() != ERR_OK) {
+            return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
+        }
         return init_failed(APP_FAULT_UART, result);
+    }
+    if (ServoControl_GetFault() != ERR_OK) {
+        return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
     }
     if (App_State_Get() == APP_STATE_ERROR) {
         return init_failed(App_State_GetFault().source, App_State_GetFault().code);

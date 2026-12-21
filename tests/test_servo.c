@@ -239,6 +239,9 @@ int main(void)
     TEST_ASSERT_EQ_INT(Servo_Stop(SERVO_ID_COUNT), ERR_INVALID_PARAM);
     TEST_ASSERT_EQ_INT(Servo_SetPulseUs((Servo_Id_e)-1, 1500U), ERR_INVALID_PARAM);
     TEST_ASSERT_EQ_INT(Servo_SetPulseUs(SERVO_ID_COUNT, 1500U), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(Servo_TryStartChannels(0U), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(Servo_TryStartChannels(SERVO_CHANNELS_ALL | (1UL << 2U)),
+                       ERR_INVALID_PARAM);
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
 
