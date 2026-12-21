@@ -85,6 +85,11 @@ add_executable(test_uart_debug test_uart_debug.c
 target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_debug COMMAND test_uart_debug)
 
+add_executable(test_uart_echo test_uart_echo.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_uart_echo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_uart_echo COMMAND test_uart_echo)
+
 add_executable(test_common_and_app test_common_and_app.c
     ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
     ../Common/common_time.c ../Modules/actuator/actuator.c)

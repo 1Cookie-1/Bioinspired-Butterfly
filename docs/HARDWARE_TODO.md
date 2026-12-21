@@ -26,12 +26,14 @@
 
 ## GPIO 和外设
 
-当前 CubeMX 记录：PC13 LED（输出）、PA6/PA7/PB0/PB1 TIM3_CH1…CH4、USART1/2/3；I2C HAL 未启用。用户启动链实际初始化 TIM3、USART2（PA2/PA3，9600 8N1，RX 中断优先级 1/0）与 USART1（PA9/PA10，115200 8N1，仅调试 TX 中断优先级 2/0）；USART3 仍只生成未接入。USART1/2 的 NVIC 由 BSP 运行时管理，`.ioc` 未勾选对应中断，IRQHandler 在 USER CODE 区域。引脚和外设配置存在不代表对应外部模块已连接或匹配。
+当前 CubeMX 记录：PC13 LED（输出）、PA6/PA7/PB0/PB1 TIM3_CH1…CH4、USART1/2/3；I2C HAL 未启用。用户启动链实际初始化 TIM3、USART2（PA2/PA3，9600 8N1，RX 与 Echo TX 共用中断优先级 1/0）与 USART1（PA9/PA10，115200 8N1，仅调试 TX 中断优先级 2/0）；USART3 仍只生成未接入。USART1/2 的 NVIC 由 BSP 运行时管理，`.ioc` 未勾选对应中断，IRQHandler 在 USER CODE 区域。引脚和外设配置存在不代表对应外部模块已连接或匹配。
 
 - [ ] 确认 PC13 LED 的限流与驱动能力；低电平点亮已在原理图确认，`MX_GPIO_Init` 上电写高电平保持熄灭。
 - [ ] 确认 TIM3 四通道实际网络、电平及负载隔离方式；上电验证关闭时引脚和外部驱动状态（对应 `BSP_Pwm_Stop()` 的实际效果）。不要沿用 CubeMX TIM3 的 PSC/ARR/CCR 作为舵机/执行器规格。
 - [ ] 核实 USB-TTL/蓝牙模块与 PA9/PA10、PA2/PA3 的实际连接、逻辑电平、共地、上拉/下拉、供电和复位行为；确认蓝牙模块确为 9600 8N1 且可接受 3.3 V UART，未确认前不改速率或代接发送端。
 - [ ] 实测 USART2 中断优先级 1/0 下的 9600 连续接收、主循环 WFI 唤醒、64 字节缓冲水位、溢出以及断线/噪声/帧错误后的停机；验证 HAL 回调、NVIC 屏蔽和 `BSP_Uart_Abort` 的真实寄存器效果。
+- [ ] 实物验证 USART2 Echo：蓝牙模块 TX/RX 与 STM32 PA3/PA2 交叉连接、3.3 V 逻辑、共地、模块 9600 8N1；从手机发送 `hello`，确认手机终端收到完全相同的 `hello`，再测二进制/长序列、连续双向 TXE/TC 与 RXNE 并发、HAL_BUSY 注入和发送队列水位。当前只完成软件替身测试，未验证手机显示、蓝牙模块 AT 模式/自动回显、USB-TTL 电平或真实波特率误差。
+- [ ] 实测 Echo 队列满/发送错误时 `App_Link_Poll` 返回 `ERR_BUSY`/`ERR_HW_FAULT` 后 App 锁存 `APP_FAULT_UART`、停止 PWM、撤销执行器许可并取消 USART2 收发；确认短时发送繁忙不会造成主循环阻塞或丢活动字节，只有无法排空时才进入故障。验证 USART1 调试副本仍独立输出/计数，不能把调试口成功当作 USART2 手机回环成功。
 - [ ] 实物验证 USART1 PA9 真正输出 115200 8N1、USB-TTL 为 3.3 V TTL 且共地；确认 PA10 未用时不被误当作调试输入或启用 USART1 RX 中断。用手机经蓝牙发送已知 ASCII/二进制序列，与电脑 USB-TTL 终端逐字节对比，同时检查调试 dropped、completed、USART2 RX 计数及 PA6/PA7 PWM 波形。
 - [ ] 实测 USART1 中断发送优先级 2/0 下与 USART2 RX 的真实延迟、队列水位、断线/错误回调与溢出策略；当前软件 dropped 仅丢弃调试副本，不会停止 USART2 接收或触发舵机故障。
 - [ ] 蓝牙命令协议、帧格式、校验、应答、重传、失联超时和非法命令处置需单独确认后实现；当前字节接收层不判定应用语义，也不驱动舵机。JY61P 的 USART3 及姿态回传仍未接入。

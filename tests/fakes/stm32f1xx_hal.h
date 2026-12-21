@@ -108,6 +108,7 @@ HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart);
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size);
 HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size);
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart);
+HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart);
 void HAL_UART_IRQHandler(UART_HandleTypeDef *huart);
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart);
@@ -160,6 +161,18 @@ extern uint8_t fake_usart1_tx_captured[FAKE_UART1_TX_CAPTURE_CAPACITY];
 extern uint32_t fake_usart1_tx_captured_count;
 void fake_uart1_reset_capture(void);
 void fake_uart1_inject_error(uint32_t error_code);
+
+#define FAKE_UART2_TX_CAPTURE_CAPACITY 512U
+extern int fake_usart2_tx_start_calls;
+extern int fake_usart2_tx_irq_calls;
+extern int fake_usart2_tx_complete_calls;
+extern int fake_usart2_tx_busy_calls;
+extern int fake_usart2_force_busy_remaining;
+extern int fake_usart2_force_error_remaining;
+extern int fake_uart_abort_tx_calls;
+extern uint8_t fake_usart2_tx_captured[FAKE_UART2_TX_CAPTURE_CAPACITY];
+extern uint32_t fake_usart2_tx_captured_count;
+void fake_uart2_reset_capture(void);
 
 /* Reset all fake MCU state, including htim3.Instance and the TIM3 clock. */
 void fake_pwm_reset(void);

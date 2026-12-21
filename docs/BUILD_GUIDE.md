@@ -51,7 +51,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 脚本直接调用 CTest，保证与手动 CTest 范围一致，任何配置/构建/测试非零退出码均失败。PowerShell 7 环境可用 `pwsh -File tests/run_tests.ps1`。如 MinGW 不可用，使用 `-Generator Ninja -BuildDir build/pc-tests-ninja`；不同生成器使用独立构建目录。
 
-测试覆盖：错误码、状态机 5×4 迁移矩阵/非法状态事件、首因锁存、队列满/环形边界/停止优先；时间零差/最大差/32 位回绕；调度边界/长延迟无补跑、LED 节奏；应用各阶段失败（含 Servo、USART2、USART1 调试初始化失败与运行期 UART 错误）/停止错误/调度错误传播；执行器回调表生命周期、重复注册、授权/初始化/故障约束；PWM 预装载与有效 CCR 分离、自然/强制更新、等待超时、部分启动失败回退、单通道停止失败继续处理；单路停止或启动失败时另一路 CCER/CEN/CNT 与有效脉宽保持、停止后重启不超时；舵机 LEFT/RIGHT 映射、独立运行状态、重复启停、先设脉宽再启动、停止后重启不沿用旧有效值、脉宽边界、非法编号与底层失败注入；USART2 初始化成功/MX 失败/接收挂接失败、NVIC 最后使能、单字节中断接收与重挂、任意字节原样传递、64 字节满/第 65 字节溢出、PE/NE/FE/ORE、重挂失败、Abort 及主循环 32 字节有界消费；USART1 调试初始化成功/失败、NVIC 2/0、128 字节队列 FIFO、活动暂存不被覆盖、HAL_BUSY 保留队首重试、完成回调续发、第 130 个副本 dropped、发送错误隔离及 `App_Link_Poll → BSP_DebugUart_WriteByte` 原值镜像。所有测试使用软件替身，不链接真实 STM32 HAL；PWM 与 UART 替身只模拟所用外设语义。
+测试覆盖：错误码、状态机 5×4 迁移矩阵/非法状态事件、首因锁存、队列满/环形边界/停止优先；时间零差/最大差/32 位回绕；调度边界/长延迟无补跑、LED 节奏；应用各阶段失败（含 Servo、USART2、USART1 调试初始化失败与运行期 UART 错误）/停止错误/调度错误传播；执行器回调表生命周期、重复注册、授权/初始化/故障约束；PWM 预装载与有效 CCR 分离、自然/强制更新、等待超时、部分启动失败回退、单通道停止失败继续处理；单路停止或启动失败时另一路 CCER/CEN/CNT 与有效脉宽保持、停止后重启不超时；舵机 LEFT/RIGHT 映射、独立运行状态、重复启停、先设脉宽再启动、停止后重启不沿用旧有效值、脉宽边界、非法编号与底层失败注入；USART2 初始化成功/MX 失败/接收挂接失败、NVIC 最后使能、单字节中断接收与重挂、任意字节原样传递、64 字节满/第 65 字节溢出、PE/NE/FE/ORE、重挂失败、Abort 及主循环 32 字节有界消费；USART1 调试初始化成功/失败、NVIC 2/0、128 字节队列 FIFO、活动暂存不被覆盖、HAL_BUSY 保留队首重试、完成回调续发、第 130 个副本 dropped、发送错误隔离及 `App_Link_Poll → BSP_DebugUart_WriteByte` 原值镜像；USART2 Echo 的 128 字节发送 FIFO、活动字节不被覆盖、TX 完成续发、HAL_BUSY 留队首、启动 HAL_ERROR、队满 `ERR_BUSY`/NVIC 锁定、`App_Link_Poll` 对同一 RX 字节回发、原 RX/调试镜像同步运行、RX 硬件故障与 Echo 并发隔离、Abort 同时取消收发及重新初始化。所有测试使用软件替身，不链接真实 STM32 HAL；PWM 与 UART 替身只模拟所用外设语义。
 
 ## 当前构建结果
 
@@ -59,12 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 16888 B (25.77%) | 12 B | 572 B | 1536 B | 2120 B (10.35%) |
-| Release | 9580 B (14.62%) | 12 B | 568 B | 1540 B | 2120 B (10.35%) |
+| Debug | 17636 B (26.91%) | 12 B | 744 B | 1540 B | 2296 B (11.21%) |
+| Release | 9908 B (15.12%) | 12 B | 740 B | 1536 B | 2288 B (11.17%) |
 
-上表为 USART1 调试发送链路接入后，在仓库外临时目录用 CMake 4.5.0、MinGW Makefiles、ARM GNU GCC 16.2.0 对 Debug/Release 全量重新编译的实测值。Flash = `.text + .rodata + .data + ...` 的加载占用；RAM 链接占用为链接器输出的 `.data + .bss`（其 `.bss` 含 NOLOAD 的 `._user_heap_stack` 预留）。Heap/Stack 配置未改变，仍为 512 B / 1024 B；预留不代表实测运行栈峰值或可用于飞控的容量，不将 ELF 调试节计入 Flash。未改变链接脚本或容量配置。
+上表为 USART2 Echo 非阻塞发送接入后，在仓库外临时目录用 CMake 4.5.0、MinGW Makefiles、ARM GNU GCC 16.2.0 对 Debug/Release 全量重新编译的实测值。Flash = `.text + .rodata + .data + ...` 的加载占用；RAM 链接占用为链接器输出的 `.data + .bss`（其 `.bss` 含 NOLOAD 的 `._user_heap_stack` 预留）。Heap/Stack 配置未改变，仍为 512 B / 1024 B；预留不代表实测运行栈峰值或可用于飞控的容量，不将 ELF 调试节计入 Flash。未改变链接脚本或容量配置。
 
-PC 测试：12 个可执行目标、39 个 CTest 场景、2128 项断言全部通过（USART1 调试发送接入复验）；其中新增 `test_uart_debug` 414 项断言，原有 `test_bsp_uart` 250 项、`test_app_link` 36 项及全部回归场景保留通过。PowerShell 脚本执行相同 39 个场景。本轮没有实物测试。
+PC 测试：13 个可执行目标、40 个 CTest 场景、2468 项断言全部通过（USART2 Echo 接入复验）；其中新增 `test_uart_echo` 340 项断言，原有 `test_uart_debug` 414 项、`test_bsp_uart` 250 项、`test_app_link` 36 项及全部回归场景保留通过。PowerShell 脚本执行相同 40 个场景。本轮没有实物测试。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 
