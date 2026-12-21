@@ -50,7 +50,7 @@ add_test(NAME test_common_time COMMAND test_common_time)
 add_executable(test_app test_app.c
     ../Application/app.c ../Application/app_state.c)
 add_test(NAME test_app_init_success COMMAND test_app success)
-foreach(stage board pwm servo uart_init time gpio scheduler state_queue state_transition)
+foreach(stage board pwm servo uart_init debug_init time gpio scheduler state_queue state_transition)
     add_test(NAME test_app_init_fail_${stage} COMMAND test_app ${stage})
 endforeach()
 add_test(NAME test_app_fault_stop COMMAND test_app fault)
@@ -79,6 +79,11 @@ add_executable(test_app_link test_app_link.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_link COMMAND test_app_link)
+
+add_executable(test_uart_debug test_uart_debug.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_uart_debug COMMAND test_uart_debug)
 
 add_executable(test_common_and_app test_common_and_app.c
     ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c

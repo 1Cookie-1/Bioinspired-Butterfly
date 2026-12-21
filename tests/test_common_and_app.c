@@ -10,7 +10,7 @@
 #include "app_link.h"
 
 static TimeMs_t now_ms;
-static int board_calls, pwm_stops, actuator_stops, enables, servo_inits, uart_inits, uart_aborts;
+static int board_calls, pwm_stops, actuator_stops, enables, servo_inits, uart_inits, debug_inits, uart_aborts;
 static ErrorCode_e link_result;
 ErrorCode_e Bsp_Board_Init(void) { ++board_calls; return ERR_OK; }
 ErrorCode_e BSP_Time_Init(void) { return ERR_OK; }
@@ -21,6 +21,7 @@ void BSP_Led_Off(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { return ERR_OK; }
 ErrorCode_e Servo_Init(void) { ++servo_inits; return ERR_OK; }
 ErrorCode_e BSP_Uart_Init(void) { ++uart_inits; return ERR_OK; }
+ErrorCode_e BSP_DebugUart_Init(void) { ++debug_inits; return ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++pwm_stops; return ERR_OK; }
 ErrorCode_e BSP_Uart_Abort(void) { ++uart_aborts; return ERR_OK; }
 ErrorCode_e App_Link_Poll(void) { return link_result; }
@@ -38,6 +39,7 @@ int main(int argc,char **argv)
     TEST_ASSERT_EQ_INT(board_calls,1);
     TEST_ASSERT_EQ_INT(servo_inits,1);
     TEST_ASSERT_EQ_INT(uart_inits,1);
+    TEST_ASSERT_EQ_INT(debug_inits,1);
     Actuator_Driver_t driver={driver_init,driver_enable,driver_stop,NULL};
     TEST_ASSERT_EQ_INT(Actuator_Register(ACTUATOR_TYPE_MOTOR,&driver),ERR_OK);
     TEST_ASSERT_EQ_INT(Actuator_Init(ACTUATOR_TYPE_MOTOR,NULL),ERR_OK);
@@ -59,6 +61,7 @@ int main(int argc,char **argv)
         TEST_ASSERT_EQ_INT(board_calls,1);
         TEST_ASSERT_EQ_INT(servo_inits,1);
         TEST_ASSERT_EQ_INT(uart_inits,1);
+        TEST_ASSERT_EQ_INT(debug_inits,1);
         TEST_SUMMARY();
     }
     if (argc==2 && strcmp(argv[1],"uart_fault")==0) {

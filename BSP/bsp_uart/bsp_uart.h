@@ -1,10 +1,12 @@
 /**
  * @file    bsp_uart.h
- * @brief   USART2（蓝牙）非阻塞接收 BSP。
+ * @brief   USART2（蓝牙）非阻塞接收与 USART1（USB-TTL）非阻塞调试发送 BSP。
  *
  * 中断上下文只搬运单字节并锁存传输错误，不解析数据、不调用舵机或应用逻辑。
  * 主循环通过 BSP_Uart_GetError / BSP_Uart_ReadByte 取得错误与已接收字节。
- * 当前仅使用 PA2(TX)/PA3(RX) 上由 CubeMX 配置的 9600 8N1 USART2。
+ * USART2 使用 PA2(TX)/PA3(RX) 的 9600 8N1 配置。
+ * USART1 调试口使用 PA9(TX)/PA10(RX) 的 115200 8N1 生成配置，仅使用发送；
+ * 其 NVIC 由本 BSP 在运行时管理，不依赖 CubeMX 生成 USART1 中断代码。
  */
 #ifndef BSP_UART_H
 #define BSP_UART_H
@@ -18,6 +20,9 @@ extern "C" {
 
 /** 单生产者（USART2 ISR）单消费者（主循环）环形缓冲容量，另留一个槽区分满/空。 */
 #define BSP_UART_RX_CAPACITY 64U
+
+/** USART1 调试发送队列容量（正在由 HAL 发送的一字节不占队列槽）。 */
+#define BSP_DEBUG_UART_TX_CAPACITY 128U
 
 /**
  * @brief  初始化 USART2 并启动单字节中断接收。
@@ -54,6 +59,42 @@ ErrorCode_e BSP_Uart_Abort(void);
 
 /** @brief USART2_IRQHandler 的唯一转发入口；仅转交 HAL_UART_IRQHandler。 */
 void BSP_Uart_IrqHandler(void);
+
+/**
+ * @brief  初始化 USART1 调试发送，仅使用 TX，不启动调试接收。
+ *         运行时禁用/清除 USART1 NVIC、调用返回状态的 MX_USART1_UART_Init，
+ *         成功后将优先级设为 2/0（低于 USART2 的 1/0）并最后使能 USART1_IRQn。
+ * @return ERR_OK 成功或已经初始化；ERR_HW_FAULT HAL 初始化失败，NVIC 保持禁用。
+ */
+ErrorCode_e BSP_DebugUart_Init(void);
+
+/**
+ * @brief  非阻塞入队原始调试字节，满时只丢弃调试副本并增加 dropped 计数。
+ *         仅在主循环调用；未初始化或调试发送已经锁存错误时也只计 dropped，
+ *         不返回错误、不影响 USART2 接收或应用故障状态。若发送器空闲，将尝试
+ *         启动队列首字节。
+ */
+void BSP_DebugUart_WriteByte(uint8_t byte);
+
+/**
+ * @brief  主循环推进调试发送队列，不等待 TXE/TC。
+ *         每次最多启动一个单字节 HAL_UART_Transmit_IT；发送完成后由 USART1
+ *         IRQ 的完成回调清除忙标志并唤醒主循环继续。HAL_BUSY 保留队首值，下一轮
+ *         重试；其他 HAL 错误只锁存本调试通道的错误并禁用 USART1 IRQ。
+ */
+void BSP_DebugUart_Poll(void);
+
+/** @brief 返回调试发送锁存的错误；ERR_OK 或 ERR_HW_FAULT，不传入 USART2 故障。 */
+ErrorCode_e BSP_DebugUart_GetError(void);
+
+/** @brief 已由 HAL TxCplt 回调确认完成的调试字节数。 */
+uint32_t BSP_DebugUart_GetCompletedCount(void);
+
+/** @brief 因调试队列满、未初始化或调试错误而未入队的调试副本数量。 */
+uint32_t BSP_DebugUart_GetDroppedCount(void);
+
+/** @brief USART1_IRQHandler 唯一转发入口；仅转交 HAL_UART_IRQHandler(&huart1)。 */
+void BSP_DebugUart_IrqHandler(void);
 
 #ifdef __cplusplus
 }

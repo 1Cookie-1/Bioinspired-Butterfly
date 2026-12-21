@@ -49,6 +49,7 @@ typedef enum {
     APP_FAULT_SERVO_INIT,
     APP_FAULT_UART_INIT,
     APP_FAULT_UART,
+    APP_FAULT_DEBUG_INIT,
     APP_FAULT_COUNT
 } App_FaultSource_e;
 

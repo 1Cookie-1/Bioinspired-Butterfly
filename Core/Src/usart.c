@@ -30,7 +30,7 @@ UART_HandleTypeDef huart3;
 
 /* USART1 init function */
 
-void MX_USART1_UART_Init(void)
+HAL_StatusTypeDef MX_USART1_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART1_Init 0 */
@@ -48,14 +48,12 @@ void MX_USART1_UART_Init(void)
   huart1.Init.Mode = UART_MODE_TX_RX;
   huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
   huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart1) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  HAL_StatusTypeDef status = HAL_UART_Init(&huart1);
   /* USER CODE BEGIN USART1_Init 2 */
 
   /* USER CODE END USART1_Init 2 */
 
+  return status;
 }
 /* USART2 init function */
 

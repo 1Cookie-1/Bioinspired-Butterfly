@@ -206,4 +206,9 @@ void USART2_IRQHandler(void)
   BSP_Uart_IrqHandler();
 }
 
+void USART1_IRQHandler(void)
+{
+  BSP_DebugUart_IrqHandler();
+}
+
 /* USER CODE END 1 */

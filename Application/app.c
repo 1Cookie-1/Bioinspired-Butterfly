@@ -57,6 +57,8 @@ ErrorCode_e App_Init(void)
     if (result != ERR_OK) { return init_failed(APP_FAULT_SERVO_INIT, result); }
     result = BSP_Uart_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_UART_INIT, result); }
+    result = BSP_DebugUart_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_DEBUG_INIT, result); }
     result = BSP_Time_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
     result = BSP_Gpio_Init();

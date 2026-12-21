@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum { HAL_OK, HAL_ERROR } HAL_StatusTypeDef;
+typedef enum { HAL_OK, HAL_ERROR, HAL_BUSY, HAL_TIMEOUT } HAL_StatusTypeDef;
 
 typedef struct {
     uint32_t compare[4];        /* CCR read/write with OCxPE enabled: preload */
@@ -25,9 +25,12 @@ typedef struct { uint32_t unused; } USART_TypeDef;
 typedef struct {
     USART_TypeDef *Instance;
     uint32_t ErrorCode;
+    uint32_t gState;
+    uint8_t *pTxBuffPtr;
+    uint16_t TxXferCount;
 } UART_HandleTypeDef;
 
-typedef enum { USART2_IRQn = 38 } IRQn_Type;
+typedef enum { USART1_IRQn = 37, USART2_IRQn = 38 } IRQn_Type;
 
 #define HAL_UART_ERROR_NONE 0U
 #define HAL_UART_ERROR_PE   0x01U
@@ -39,8 +42,13 @@ extern TIM_TypeDef fake_tim3;
 extern TIM_HandleTypeDef htim3;
 extern bool fake_clock_enabled;
 extern USART_TypeDef fake_usart2_regs;
+extern USART_TypeDef fake_usart1_regs;
+extern UART_HandleTypeDef huart1;
 extern UART_HandleTypeDef huart2;
 #define USART2 (&fake_usart2_regs)
+#define USART1 (&fake_usart1_regs)
+#define FAKE_UART_STATE_READY      0x20U
+#define FAKE_UART_STATE_BUSY_TX    0x21U
 
 /* Call accounting and explicit failure injection for the BSP tests. */
 extern int fake_pwm_starts;
@@ -98,9 +106,11 @@ uint32_t HAL_GetTick(void);
 HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart);
 HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart);
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size);
+HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size);
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart);
 void HAL_UART_IRQHandler(UART_HandleTypeDef *huart);
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart);
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart);
 
 void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority);
@@ -130,6 +140,26 @@ extern int fake_uart_receive_fail_remaining;
 void fake_uart_reset(void);
 void fake_uart_inject_rx(uint8_t byte);
 void fake_uart_inject_error(uint32_t error_code);
+
+#define FAKE_UART1_TX_CAPTURE_CAPACITY 512U
+extern int fake_usart1_mx_init_calls;
+extern int fake_usart1_hal_init_calls;
+extern int fake_usart1_tx_start_calls;
+extern int fake_usart1_tx_irq_calls;
+extern int fake_usart1_tx_complete_calls;
+extern int fake_usart1_tx_busy_calls;
+extern int fake_usart1_force_busy_remaining;
+extern int fake_usart1_nvic_enable_calls;
+extern int fake_usart1_nvic_disable_calls;
+extern int fake_usart1_nvic_clear_calls;
+extern bool fake_usart1_nvic_enabled;
+extern uint32_t fake_usart1_last_preempt_priority;
+extern uint32_t fake_usart1_last_sub_priority;
+extern HAL_StatusTypeDef fake_debug_init_result;
+extern uint8_t fake_usart1_tx_captured[FAKE_UART1_TX_CAPTURE_CAPACITY];
+extern uint32_t fake_usart1_tx_captured_count;
+void fake_uart1_reset_capture(void);
+void fake_uart1_inject_error(uint32_t error_code);
 
 /* Reset all fake MCU state, including htim3.Instance and the TIM3 clock. */
 void fake_pwm_reset(void);
