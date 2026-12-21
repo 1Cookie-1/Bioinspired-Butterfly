@@ -59,10 +59,22 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define LED_Pin GPIO_PIN_13
 #define LED_GPIO_Port GPIOC
+#define BLUE_TEETH_TX_Pin GPIO_PIN_2
+#define BLUE_TEETH_TX_GPIO_Port GPIOA
+#define BULE_TEETH_RX_Pin GPIO_PIN_3
+#define BULE_TEETH_RX_GPIO_Port GPIOA
 #define SERVO_LEFT_Pin GPIO_PIN_6
 #define SERVO_LEFT_GPIO_Port GPIOA
 #define SERVO_RIGHT_Pin GPIO_PIN_7
 #define SERVO_RIGHT_GPIO_Port GPIOA
+#define IMU_TX_Pin GPIO_PIN_10
+#define IMU_TX_GPIO_Port GPIOB
+#define IMU_RX_Pin GPIO_PIN_11
+#define IMU_RX_GPIO_Port GPIOB
+#define USB_TTL_TX_Pin GPIO_PIN_9
+#define USB_TTL_TX_GPIO_Port GPIOA
+#define USB_TTL_RX_Pin GPIO_PIN_10
+#define USB_TTL_RX_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
 
