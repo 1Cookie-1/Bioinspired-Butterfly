@@ -3,94 +3,262 @@
 #include "hardware_config.h"
 #include "tim.h"
 
-TIM_TypeDef fake_tim3;
-TIM_HandleTypeDef htim3;
-bool fake_clock_enabled;
-static int starts, stops, fail_start=-1, fail_stop=-1;
-static unsigned start_mask, stop_mask;
-HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *handle, uint32_t channel)
-{
-    TEST_ASSERT(handle == &htim3);
-    ++starts; start_mask |= 1U<<(channel/4U);
-    return (int)(channel/4U)==fail_start ? HAL_ERROR : HAL_OK;
-}
-HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *handle, uint32_t channel)
-{
-    TEST_ASSERT(handle == &htim3);
-    ++stops; stop_mask |= 1U<<(channel/4U);
-    return (int)(channel/4U)==fail_stop ? HAL_ERROR : HAL_OK;
-}
 int main(void)
 {
+    fake_pwm_reset();
+
+    /* TIM3 未就绪：返回明确错误，不访问 HAL 或寄存器。 */
     TEST_ASSERT_EQ_INT(BSP_Pwm_Init(), ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(BSP_Pwm_Start(), ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_INVALID_STATE);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_INVALID_STATE);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1,1), ERR_INVALID_STATE);
-    TEST_ASSERT_EQ_INT(stops,0);
-    htim3.Instance=TIM3;
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1U), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
+    htim3.Instance = TIM3;
     TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_INVALID_STATE); /* clock still off */
-    fake_clock_enabled=true;
-    for (unsigned i=0;i<4U;++i) { fake_tim3.compare[i]=1500U; }
-    fail_stop=0;
+
+    /* 模拟 MX_TIM3_Init：四路预装载/有效值为 1500，输出未使能。 */
+    fake_pwm_make_ready();
+    fake_pwm_clear_calls();
+    fake_pwm_fail_stop = 0;
     TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_HW_FAULT);
-    TEST_ASSERT_EQ_INT(stops,4);
-    TEST_ASSERT_EQ_INT(stop_mask,15U);
-    for (unsigned i=0;i<4U;++i) { TEST_ASSERT_EQ_INT(fake_tim3.compare[i],0); }
-    fail_stop=-1;
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 4);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 15U);
+    for (unsigned i = 0U; i < 4U; ++i) {
+        TEST_ASSERT_EQ_INT(fake_tim3.compare[i], 0U);
+        TEST_ASSERT_EQ_INT(fake_tim3.active_compare[i], 0U);
+    }
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    fake_pwm_fail_stop = -1;
+
+    /* 初始化必须只停止、不启动；输出全关时允许用 UG 把预装载零提交。 */
+    fake_pwm_make_ready();
+    fake_pwm_clear_calls();
     TEST_ASSERT_EQ_INT(BSP_Pwm_Init(), ERR_OK);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_OK); /* repeat stop */
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 4);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 15U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 4);
+    for (unsigned i = 0U; i < 4U; ++i) {
+        TEST_ASSERT_EQ_INT(fake_tim3.compare[i], 0U);
+        TEST_ASSERT_EQ_INT(fake_tim3.active_compare[i], 0U);
+    }
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.SR & TIM_FLAG_UPDATE, 0U);
 
-    /* 单通道操作只触及指定通道。 */
-    stops=starts=0; start_mask=stop_mask=0U;
+    /* 停止状态下写脉宽只改变预装载；启动先提交有效值，再使能通道输出。 */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1500U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1500U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
-    TEST_ASSERT_EQ_INT(starts,1);
-    TEST_ASSERT_EQ_INT(start_mask,1U);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1,1500U), ERR_OK);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[0],1500U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 1U);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 1500U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CC1E, TIM_CCER_CC1E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 运行中写脉宽仍只改预装载；自然更新后才改变有效值，不重写 CCMR/PE。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1800U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1800U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1800U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 停止最后一路：关闭通道，写零预装载；此时无输出，允许 UG 立即提交零。 */
     TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
-    TEST_ASSERT_EQ_INT(stops,1);
-    TEST_ASSERT_EQ_INT(stop_mask,1U);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[0],0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 1U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 2);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK); /* repeat stop */
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
 
-    /* 第二通道可独立启动/停止，不触碰第一通道。 */
-    starts=stops=0; start_mask=stop_mask=0U;
+    /*
+     * 两路独立及更新事件影响：
+     * CLEAR→RIGHT 预装载 2000，启动时提交；随后 LEFT 预装载 1200 并启动。
+     * LEFT 启动只等待自然更新，不强制 UG，因此 RIGHT 的计数相位不被重置。
+     */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH2, 2000U), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH2), ERR_OK);
-    TEST_ASSERT_EQ_INT(starts,1);
-    TEST_ASSERT_EQ_INT(start_mask,2U);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH2), ERR_OK);
-    TEST_ASSERT_EQ_INT(stops,1);
-    TEST_ASSERT_EQ_INT(stop_mask,2U);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[1], 2000U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1200U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 1200U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
 
-    /* 单通道启动失败时，仅回退并清零该通道。 */
-    starts=stops=0; start_mask=stop_mask=0U; fail_start=2;
-    fake_tim3.compare[2]=1200U;
+    /* 两个运行通道各有待更新值时，同一个自然事件分别提交，不提前提交。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1600U), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH2, 2200U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1600U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* BSP 层重复启动也幂等：不调用 HAL 的 BUSY 错误路径，不停止已运行通道。 */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1600U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+
+    /*
+     * RIGHT 运行中停止 LEFT：只清除 CC1E，CEN 仍由 RIGHT 保持；清零只写预装载，
+     * 有效值暂留旧值但输出已禁用。禁止在这里触发全定时器 UG。
+     */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 1U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1600U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 重复停止安全；另一路仍不受影响，依然不能触发 UG。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 不重新预设就重启：先等自然事件提交零，再使能，不能把旧 1600 输出。 */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 停止后预设新脉宽再启动：首周期有效值就是新值，旧值不能泄漏。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1300U), ERR_OK);
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 1300U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1300U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 等待自然更新有界；超时不启动目标通道，也不扰动正在运行的 RIGHT。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 900U), ERR_OK);
+    fake_pwm_clear_calls();
+    fake_pwm_block_updates = true;
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_TIMEOUT);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1300U); /* still disabled */
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    fake_pwm_block_updates = false;
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 900U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+
+    /* 停止全部：最后一路提交零；CH3/CH4 从未被启动。 */
+    TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
+    for (unsigned i = 0U; i < 4U; ++i) {
+        TEST_ASSERT_EQ_INT(fake_tim3.compare[i], 0U);
+        TEST_ASSERT_EQ_INT(fake_tim3.active_compare[i], 0U);
+    }
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+
+    /* 单通道 HAL 启动失败：只回退本通道；无活动输出时把预装载零提交为有效零。 */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH3, 1200U), ERR_OK);
+    fake_pwm_fail_start = 2;
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH3), ERR_HW_FAULT);
-    TEST_ASSERT_EQ_INT(starts,1);
-    TEST_ASSERT_EQ_INT(start_mask,4U);
-    TEST_ASSERT_EQ_INT(stops,1);
-    TEST_ASSERT_EQ_INT(stop_mask,4U);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[2],0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 4U);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 4U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[2], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[2], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 2);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
 
-    /* 全通道接口保留原有行为和失败回退语义。 */
-    fail_start=-1;
-    starts=stops=0; start_mask=stop_mask=0U; fail_start=2;
+    /* 全通道接口保留原有部分失败回退语义；不得在已有输出时使用 UG。 */
     TEST_ASSERT_EQ_INT(BSP_Pwm_Start(), ERR_HW_FAULT);
-    TEST_ASSERT_EQ_INT(starts,3);
-    TEST_ASSERT_EQ_INT(start_mask,7U);
-    /* 1 次是 CH3 单通道启动失败的回退，另 4 次是全通道停止。 */
-    TEST_ASSERT_EQ_INT(stops,5);
-    TEST_ASSERT_EQ_INT(stop_mask,15U);
-    fail_start=-1;
-    TEST_ASSERT_EQ_INT(BSP_Pwm_Start(),ERR_OK);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse((Bsp_Pwm_Channel_e)-1,0),ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH_COUNT,0),ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH_COUNT),ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel((Bsp_Pwm_Channel_e)-1),ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1,HW_PWM_TIM_PERIOD+1U),ERR_INVALID_PARAM);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH4,HW_PWM_TIM_PERIOD),ERR_OK);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[3],HW_PWM_TIM_PERIOD);
-    TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(),ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 4); /* 上次 1 次 + 本次 3 次 */
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 7U);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 6); /* 上次 1 + 本次回退 1 + 全停 4 */
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 15U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    fake_pwm_fail_start = -1;
+
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Pwm_Start(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 4);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 15U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CCxE_MASK);
+    for (unsigned i = 0U; i < 4U; ++i) { TEST_ASSERT_EQ_INT(fake_pwm_start_active[i], 0U); }
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse((Bsp_Pwm_Channel_e)-1, 0U), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH_COUNT, 0U), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH_COUNT), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel((Bsp_Pwm_Channel_e)-1), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, HW_PWM_TIM_PERIOD + 1U),
+                       ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH4, HW_PWM_TIM_PERIOD), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[3], HW_PWM_TIM_PERIOD);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[3], 0U);
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[3], HW_PWM_TIM_PERIOD);
+    TEST_ASSERT_EQ_INT(BSP_Pwm_Stop(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
     TEST_SUMMARY();
 }

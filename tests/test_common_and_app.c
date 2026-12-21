@@ -8,7 +8,7 @@
 #include "bsp_pwm.h"
 
 static TimeMs_t now_ms;
-static int board_calls, pwm_stops, actuator_stops, enables;
+static int board_calls, pwm_stops, actuator_stops, enables, servo_inits;
 ErrorCode_e Bsp_Board_Init(void) { ++board_calls; return ERR_OK; }
 ErrorCode_e BSP_Time_Init(void) { return ERR_OK; }
 TimeMs_t BSP_Time_GetMs(void) { return now_ms; }
@@ -16,6 +16,7 @@ ErrorCode_e BSP_Gpio_Init(void) { return ERR_OK; }
 void BSP_Led_On(void) {}
 void BSP_Led_Off(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { return ERR_OK; }
+ErrorCode_e Servo_Init(void) { ++servo_inits; return ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++pwm_stops; return ERR_OK; }
 static ErrorCode_e driver_init(void *cfg) { (void)cfg; return ERR_OK; }
 static ErrorCode_e driver_enable(void) { ++enables; return ERR_OK; }
@@ -29,6 +30,7 @@ int main(int argc,char **argv)
 {
     TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
     TEST_ASSERT_EQ_INT(board_calls,1);
+    TEST_ASSERT_EQ_INT(servo_inits,1);
     Actuator_Driver_t driver={driver_init,driver_enable,driver_stop,NULL};
     TEST_ASSERT_EQ_INT(Actuator_Register(ACTUATOR_TYPE_MOTOR,&driver),ERR_OK);
     TEST_ASSERT_EQ_INT(Actuator_Init(ACTUATOR_TYPE_MOTOR,NULL),ERR_OK);
@@ -48,6 +50,7 @@ int main(int argc,char **argv)
         TEST_ASSERT_EQ_INT(App_State_Get(),APP_STATE_IDLE);
         TEST_ASSERT_EQ_INT(App_Init(),ERR_OK);
         TEST_ASSERT_EQ_INT(board_calls,1);
+        TEST_ASSERT_EQ_INT(servo_inits,1);
         TEST_SUMMARY();
     }
     /* Explicit permit here is test-only. Production app has no authorization source. */

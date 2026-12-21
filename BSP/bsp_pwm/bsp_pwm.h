@@ -34,21 +34,34 @@ ErrorCode_e BSP_Pwm_Init(void);
 
 /**
  * @brief  启动指定 PWM 通道。
- * @return ERR_OK 成功；ERR_HW_FAULT 启动失败并尝试停止该通道；
+ *         已经启动的通道直接返回成功，不重复写寄存器、不停止该通道。
+ *         尚未启动时，先把该通道的 CCR 预装载值同步为有效值，再置位输出使能：
+ *         四路均停止时由 BSP 在输出全关条件下提交；其他通道正在运行时只等待
+ *         TIM3 的自然更新事件，不触发全局 UG，不改变其他通道的计数相位。
+ * @return ERR_OK 成功或该通道已经运行；ERR_HW_FAULT 启动失败并尝试停止该通道；
+ *         ERR_TIMEOUT 等待其他通道运行中的自然更新事件超时，未启动该通道；
  *         ERR_INVALID_PARAM 通道非法；ERR_INVALID_STATE TIM3 未就绪。
+ * @note   在通道停止时设置的脉宽会在使能输出前生效；通道运行中设置的脉宽
+ *         属于正常双缓冲更新，在之后的更新事件生效。仅限主循环上下文调用。
  */
 ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel);
 
 /**
- * @brief  停止指定 PWM 通道并清零其比较值。
+ * @brief  停止指定 PWM 通道，并撤销其预装载与有效比较值。
+ *         成功停掉最后一路活动输出时，在没有输出使能的前提下立即提交零值。
+ *         其他通道仍运行时只写零预装载，并等待自然更新把零变为有效值；
+ *         输出使能已经清除，重启前 BSP 会先同步预装载值，旧有效值不会输出。
  * @return ERR_OK 成功；ERR_HW_FAULT 停止失败；ERR_INVALID_PARAM 通道非法；
  *         ERR_INVALID_STATE TIM3 未就绪。
+ * @note   重复停止安全；失败时只撤销预装载值，不假定通道已关闭。
  */
 ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel);
 
 /**
  * @brief  启动所有 PWM 通道输出。
- * @return ERR_OK 成功；ERR_HW_FAULT 启动失败（尝试全部停止）；ERR_INVALID_STATE 未就绪。
+ *         从无活动输出开始；后续通道启动时可能等待自然更新，最坏每路约一个标称周期。
+ * @return ERR_OK 成功；ERR_HW_FAULT 启动失败（含等待超时，尝试全部停止）；
+ *         ERR_INVALID_STATE 未就绪。
  */
 ErrorCode_e BSP_Pwm_Start(void);
 
@@ -64,6 +77,9 @@ ErrorCode_e BSP_Pwm_Stop(void);
  * @param  channel 通道。
  * @param  pulse   比较值（0 ~ 周期值，见 hardware_config.h）。
  * @return ERR_OK 成功；ERR_INVALID_PARAM 参数非法；ERR_INVALID_STATE TIM3 未就绪。
+ * @note   本函数只写预装载值：通道运行时在下一次更新事件生效；通道停止时
+ *         保持为待提交值，由下一次成功启动在输出使能前提交。它不会立即改变
+ *         正在输出的有效脉宽，也不会启动通道。
  */
 ErrorCode_e BSP_Pwm_SetPulse(Bsp_Pwm_Channel_e channel, uint32_t pulse);
 

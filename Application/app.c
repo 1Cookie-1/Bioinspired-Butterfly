@@ -5,6 +5,7 @@
 #include "bsp_gpio.h"
 #include "bsp_time.h"
 #include "bsp_pwm.h"
+#include "servo.h"
 #include "actuator.h"
 #include <stdbool.h>
 
@@ -47,6 +48,9 @@ ErrorCode_e App_Init(void)
     /* Board stopped PWM. Verify outputs before software dependencies. */
     result = BSP_Pwm_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_PWM_INIT, result); }
+    /* Servo only stops/prepares its two channels here; it never starts them. */
+    result = Servo_Init();
+    if (result != ERR_OK) { return init_failed(APP_FAULT_SERVO_INIT, result); }
     result = BSP_Time_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
     result = BSP_Gpio_Init();

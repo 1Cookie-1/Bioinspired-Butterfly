@@ -22,6 +22,7 @@ static const Bsp_Pwm_Channel_e s_pwm_channel[SERVO_ID_COUNT] = {
 };
 
 static bool s_initialized;
+static bool s_running[SERVO_ID_COUNT];
 
 static bool servo_valid(Servo_Id_e servo)
 {
@@ -36,6 +37,9 @@ ErrorCode_e Servo_Init(void)
     s_initialized = false;
     for (unsigned i = 0U; i < (unsigned)SERVO_ID_COUNT; ++i) {
         ErrorCode_e step = BSP_Pwm_StopChannel(s_pwm_channel[i]);
+        if (step == ERR_OK) {
+            s_running[i] = false;
+        }
         if (result == ERR_OK) { result = step; }
     }
     if (result == ERR_OK) { s_initialized = true; }
@@ -46,14 +50,25 @@ ErrorCode_e Servo_Start(Servo_Id_e servo)
 {
     if (!servo_valid(servo)) { return ERR_INVALID_PARAM; }
     if (!s_initialized) { return ERR_INVALID_STATE; }
-    return BSP_Pwm_StartChannel(s_pwm_channel[servo]);
+    /* 每路独立记录运行状态；重复启动是幂等的，不能回退关闭已运行通道。 */
+    if (s_running[servo]) { return ERR_OK; }
+    ErrorCode_e result = BSP_Pwm_StartChannel(s_pwm_channel[servo]);
+    if (result == ERR_OK) {
+        s_running[servo] = true;
+    }
+    return result;
 }
 
 ErrorCode_e Servo_Stop(Servo_Id_e servo)
 {
     /* 停止不依赖初始化状态，便于在初始化前或故障路径中安全关闭。 */
     if (!servo_valid(servo)) { return ERR_INVALID_PARAM; }
-    return BSP_Pwm_StopChannel(s_pwm_channel[servo]);
+    ErrorCode_e result = BSP_Pwm_StopChannel(s_pwm_channel[servo]);
+    /* 停止失败时不能把该路标为已停止；重复停止会再次尝试。 */
+    if (result == ERR_OK) {
+        s_running[servo] = false;
+    }
+    return result;
 }
 
 ErrorCode_e Servo_SetPulseUs(Servo_Id_e servo, uint32_t pulse_us)

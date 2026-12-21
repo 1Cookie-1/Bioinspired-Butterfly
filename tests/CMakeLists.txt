@@ -49,7 +49,7 @@ add_test(NAME test_common_time COMMAND test_common_time)
 add_executable(test_app test_app.c
     ../Application/app.c ../Application/app_state.c)
 add_test(NAME test_app_init_success COMMAND test_app success)
-foreach(stage board pwm time gpio scheduler state_queue state_transition)
+foreach(stage board pwm servo time gpio scheduler state_queue state_transition)
     add_test(NAME test_app_init_fail_${stage} COMMAND test_app ${stage})
 endforeach()
 add_test(NAME test_app_fault_stop COMMAND test_app fault)
@@ -59,12 +59,12 @@ add_executable(test_app_scheduler test_app_scheduler.c
     ../Application/app_scheduler.c ../Common/common_time.c)
 add_test(NAME test_app_scheduler COMMAND test_app_scheduler)
 
-add_executable(test_bsp_pwm test_bsp_pwm.c ../BSP/bsp_pwm/bsp_pwm.c)
+add_executable(test_bsp_pwm test_bsp_pwm.c fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c)
 target_include_directories(test_bsp_pwm BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_bsp_pwm COMMAND test_bsp_pwm)
 
 add_executable(test_servo test_servo.c
-    ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
+    fakes/pwm_hal_fake.c ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
 target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_servo COMMAND test_servo)
 

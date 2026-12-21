@@ -31,9 +31,9 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 ## 固件启动与安全行为
 
 - 采用 GNU ld 的 `--wrap=main`：启动文件 `startup_stm32f103xb.s` 对 `main` 的调用被重定向到 `Application/app_entry.c` 的 `__wrap_main`，因此无需改写 `main` 入口；`main.c` 仅随 `.ioc` 更新外设初始化列表。
-- `__wrap_main` 调用 `App_Init()`：状态机冷启动 → `Bsp_Board_Init()`（HAL/时钟/生成外设初始化，TIM3 就绪后立即停止 PWM）→ PWM 停止检查 → 时间/GPIO 软件接口 → 调度器 → 同步 INIT_DONE 进入 IDLE。成功后循环 `App_Loop()` + `Bsp_Board_Idle()`（WFI）。任一步返回失败时锁存故障，入口只等待，不运行正常调度器。
+- `__wrap_main` 调用 `App_Init()`：状态机冷启动 → `Bsp_Board_Init()`（HAL/时钟/生成外设初始化，TIM3 就绪后立即停止 PWM）→ PWM 停止检查 → `Servo_Init`（只停止并准备 CH1/CH2，不启动）→ 时间/GPIO 软件接口 → 调度器 → 同步 INIT_DONE 进入 IDLE。成功后循环 `App_Loop()` + `Bsp_Board_Idle()`（WFI）。任一步返回失败时锁存故障，入口只等待，不运行正常调度器。
 - 故障先保存来源和原始错误码，再撤销执行器许可、遍历已注册停止回调并停止 PWM。停止错误另存 `App_GetStopError()`，不覆盖首因。PWM 单通道停止失败仍尝试其余通道并清零全部 CCR；未初始化的 TIM3 不访问寄存器。
-- 应用没有调用 `BSP_Pwm_Start()`、`BSP_Pwm_StartChannel()` 或 `Servo_Start()`，也未授予执行器许可。`Actuator_Enable()` 要求已注册、成功初始化、明确授权、无锁存故障且有停止回调。注册表复制回调描述结构，拒绝重复注册；Actuator 表仍只有通用接口逻辑，未注册具体驱动。`Modules/servo` 是独立模块，未接入 `App_Init`/调度器。
+- 应用初始化调用 `Servo_Init()`，失败以 `APP_FAULT_SERVO_INIT` 进入同一故障边界；应用仍没有调用 `BSP_Pwm_Start()`、`BSP_Pwm_StartChannel()` 或 `Servo_Start()`，也未授予执行器许可。`Actuator_Enable()` 要求已注册、成功初始化、明确授权、无锁存故障且有停止回调。注册表复制回调描述结构，拒绝重复注册；Actuator 表仍只有通用接口逻辑，未注册具体驱动。`Modules/servo` 已接入 `App_Init`，但调度器不启动也不更新舵机。
 - 状态机为纯逻辑（`INIT / IDLE / READY / RUNNING / ERROR`），当前只影响 LED 指示，不直接使能执行器。软件关闭 PWM 不等于证明外部电路进入安全电平，仍需板上实测。
 - 状态机普通队列容量 8。FAULT 同步锁存，不入队；STOP 清空旧事件并设置独立优先标志，停止处理前拒绝新的普通事件。INIT/IDLE 的 STOP 幂等，ERROR 不受普通事件影响。无效参数报错；非法迁移返回错误，由调度器/应用转入故障停机；非法状态直接锁存。
 - `App_State_Init()` 重复调用不会复位状态/首因；`App_Init()` 成功后重复调用为幂等，失败后不可恢复。唯一恢复路径是 MCU 复位（重新初始化静态存储）；没有运行时清故障 API。
@@ -80,7 +80,7 @@ tests/
   CMakeLists.txt  run_tests.ps1
   test_framework.h  test_error_code.c  test_app_state.c  test_actuator.c  test_common_time.c
   test_app.c  test_app_scheduler.c  test_bsp_pwm.c  test_servo.c  test_common_and_app.c
-  fakes/stm32f1xx_hal.h  fakes/tim.h
+  fakes/stm32f1xx_hal.h  fakes/pwm_hal_fake.c  fakes/tim.h
 docs/
   ARCHITECTURE.md  MODULES.md  HARDWARE_TODO.md  BUILD_GUIDE.md
 ```

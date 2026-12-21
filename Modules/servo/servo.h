@@ -12,7 +12,8 @@
  *          参数约束或角度换算依据。
  *
  * @note    初始化前提：TIM3 已由 CubeMX 初始化且 BSP PWM 已就绪
- *          （App_Init 中 BSP_Pwm_Init 之后）。本模块不会被 App_Init 自动调用。
+ *          （App_Init 中 BSP_Pwm_Init 之后调用 Servo_Init）。初始化只准备接口
+ *          并停止左右通道，不自动启动舵机；实际启动仍需显式调用 Servo_Start。
  */
 #ifndef SERVO_H
 #define SERVO_H
@@ -38,25 +39,32 @@ typedef enum {
  * @return ERR_OK 成功；否则返回第一个底层错误
  *         （ERR_INVALID_STATE 表示 TIM3 未就绪，ERR_HW_FAULT 表示停止失败）。
  *         失败时模块保持未初始化，必须重新初始化成功后才能启动或设置脉宽。
+ *         某一路停止失败时保留该路原有运行状态，但整体仍未初始化，启动被禁止。
+ *         成功时左右两路均记为未运行，不会自动启动。
  * @note   重复调用会重新停止左右通道，不属于实时控制路径。
  */
 ErrorCode_e Servo_Init(void);
 
 /**
  * @brief  启动指定逻辑舵机对应的 PWM 通道。
+ *         每路独立记录运行状态。对已经运行的同一路再次启动直接返回 ERR_OK，
+ *         不访问 BSP、不改变脉宽、不关闭输出；另一路状态不受影响。
  * @return ERR_OK 成功；ERR_INVALID_PARAM 编号非法；
  *         ERR_INVALID_STATE 模块未初始化或 TIM3 未就绪；
- *         ERR_HW_FAULT 底层启动失败（BSP 已回退并清零该通道）。
+ *         ERR_HW_FAULT 底层启动失败（BSP 已回退并清零该通道）；
+ *         ERR_TIMEOUT 等待 TIM3 自然更新事件超时，该路保持未运行。
  * @note   只操作该舵机自己的通道，不设置脉宽。可先调用 Servo_SetPulseUs
- *         预设脉宽；停止会清零比较值，重新启动后应重新设置脉宽。
+ *         预设脉宽，BSP 会在通道使能前提交该值；停止会撤销脉宽，重新启动
+ *         时未重新预设则从零脉宽开始，不会恢复停止前的有效值。
  */
 ErrorCode_e Servo_Start(Servo_Id_e servo);
 
 /**
  * @brief  停止指定逻辑舵机对应的 PWM 通道，只调用单通道停止接口。
  * @return ERR_OK 成功；ERR_INVALID_PARAM 编号非法；否则返回底层停止错误。
- * @note   可在 Servo_Init 之前调用，重复调用安全。停止失败时 BSP 仍会清零
- *         该通道比较值，但软件返回值不能证明外部输出已安全关断。
+ * @note   可在 Servo_Init 之前调用，重复调用安全且输出保持关闭。成功后将本路
+ *          记为未运行；停止失败时保留原运行状态并返回错误，以便再次停止。
+ *          BSP 会撤销或清零比较值，但软件返回值不能证明外部输出已安全关断。
  */
 ErrorCode_e Servo_Stop(Servo_Id_e servo);
 

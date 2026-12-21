@@ -9,7 +9,7 @@
 #include <string.h>
 
 static const char *stage;
-static int board_calls, pwm_calls, time_calls, gpio_calls, sched_init_calls, sched_run_calls, stop_calls, actuator_latch_calls;
+static int board_calls, pwm_calls, servo_calls, time_calls, gpio_calls, sched_init_calls, sched_run_calls, stop_calls, actuator_latch_calls;
 static ErrorCode_e stop_result;
 static TimeMs_t fake_now;
 static ErrorCode_e run_result;
@@ -22,6 +22,7 @@ static void track(char which) { order[order_count++]=which; }
 ErrorCode_e Bsp_Board_Init(void) { track('B'); ++board_calls; return strcmp(stage,"board")==0 ? ERR_HW_FAULT : ERR_OK; }
 void Bsp_Board_Idle(void) {}
 ErrorCode_e BSP_Pwm_Init(void) { track('P'); ++pwm_calls; return strcmp(stage,"pwm")==0 ? ERR_HW_FAULT : ERR_OK; }
+ErrorCode_e Servo_Init(void) { track('V'); ++servo_calls; return strcmp(stage,"servo")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++stop_calls; return stop_result; }
 ErrorCode_e BSP_Time_Init(void) { track('T'); ++time_calls; return strcmp(stage,"time")==0 ? ERR_TIMEOUT : ERR_OK; }
 TimeMs_t BSP_Time_GetMs(void) { return fake_now; }
@@ -69,12 +70,14 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(App_State_Get(), APP_STATE_IDLE);
         TEST_ASSERT_EQ_INT(board_calls, 1);
         TEST_ASSERT_EQ_INT(pwm_calls, 1);
+        TEST_ASSERT_EQ_INT(servo_calls, 1);
         TEST_ASSERT_EQ_INT(time_calls, 1);
         TEST_ASSERT_EQ_INT(gpio_calls, 1);
         TEST_ASSERT_EQ_INT(sched_init_calls, 1);
-        TEST_ASSERT_EQ_STR(order, "BPTGS");
+        TEST_ASSERT_EQ_STR(order, "BPVTGS");
         TEST_ASSERT_EQ_INT(App_Init(), ERR_OK);
         TEST_ASSERT_EQ_INT(board_calls, 1);
+        TEST_ASSERT_EQ_INT(servo_calls, 1);
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_OK);
         TEST_ASSERT_EQ_INT(sched_run_calls, 1);
         run_result=ERR_BUSY;
@@ -108,6 +111,7 @@ static int run_case(const char *which)
                            (strcmp(which,"scheduler")==0 || strcmp(which,"state_queue")==0) ? ERR_BUSY : ERR_HW_FAULT;
     App_FaultSource_e source = strcmp(which,"board")==0 ? APP_FAULT_BOARD_INIT :
                                strcmp(which,"pwm")==0 ? APP_FAULT_PWM_INIT :
+                               strcmp(which,"servo")==0 ? APP_FAULT_SERVO_INIT :
                                strcmp(which,"time")==0 ? APP_FAULT_TIME_INIT :
                                strcmp(which,"gpio")==0 ? APP_FAULT_GPIO_INIT :
                                strcmp(which,"scheduler")==0 ? APP_FAULT_SCHEDULER_INIT : APP_FAULT_STATE;
@@ -122,9 +126,15 @@ static int run_case(const char *which)
     TEST_ASSERT_EQ_INT(board_calls, 1);
     if (strcmp(which,"board")==0) {
         TEST_ASSERT_EQ_INT(pwm_calls, 0);
+        TEST_ASSERT_EQ_INT(servo_calls, 0);
         TEST_ASSERT_EQ_INT(time_calls, 0);
     } else if (strcmp(which,"pwm")==0) {
+        TEST_ASSERT_EQ_INT(servo_calls, 0);
         TEST_ASSERT_EQ_INT(time_calls, 0);
+    } else if (strcmp(which,"servo")==0) {
+        TEST_ASSERT_EQ_INT(time_calls, 0);
+        TEST_ASSERT_EQ_INT(gpio_calls, 0);
+        TEST_ASSERT_EQ_INT(sched_init_calls, 0);
     } else if (strcmp(which,"time")==0) {
         TEST_ASSERT_EQ_INT(gpio_calls, 0);
     } else if (strcmp(which,"gpio")==0) {
