@@ -37,7 +37,8 @@
 - `BSP_Pwm_SetPulse` 只写 CCR 预装载值。通道运行时，由 TIM3 的下一次自然更新复制到有效寄存器；通道关闭时保持待提交，由下一次成功启动在使能输出前提交。
 - 启动首路时所有输出均已禁用，BSP 才可用 `HAL_TIM_GenerateEvent(..., TIM_EVENTSOURCE_UPDATE)` 提交预装载；其他通道运行时只观察 UIF、等待自然更新，不写 EGR，因此不重置其他通道的计数相位或提前提交其待用值。等待两个标称周期加 1 ms 超时，失败返回 `ERR_TIMEOUT` 且不使能目标通道。
 - 停止时 HAL 先清除该通道输出使能。停止最后一路后无输出使能，才可强制更新并把零值变为有效值；仍有其他通道运行时只写零预装载，由自然更新撤销有效值。旧有效值可在禁用通道的影子寄存器中暂存，但下一次启用的目标值一定先提交，禁止用全局 UG 影响活动通道。
-- 主机替身 [tests/fakes/pwm_hal_fake.c](../tests/fakes/pwm_hal_fake.c) 同时保存预装载和有效 CCR、CCER、CEN、UIF，并分别记录强制与自然更新；这是软件时序模型，不代替真实 HAL/示波器验证。
+- 已按仓库实际 STM32F1 HAL 核对：`HAL_TIM_PWM_Stop` 清指定 `CCxE` 后调用 `__HAL_TIM_DISABLE`；该宏只有 `CCER` 中 `CCxE` 和 `CCxNE` 掩码都为 0 时才清 `CR1.CEN`（[stm32f1xx_hal_tim.h](../Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_hal_tim.h) 的 `__HAL_TIM_DISABLE`）。TIM3 不使用互补输出，故一路仍使能时停止另一路不会关停计数器；单路启动失败后的 `HAL_TIM_PWM_Stop` 回退同样不会关停活动通道。`HAL_TIM_PWM_Start` 的失败检查读取句柄 `ChannelState`，不是直接读 `CCER`。
+- 主机替身 [tests/fakes/pwm_hal_fake.c](../tests/fakes/pwm_hal_fake.c) 同时保存预装载和有效 CCR、CCER、CEN、CNT、UIF 和通道状态；`CNT` 仅在 `CEN=1` 时推进并在更新事件归零，`HAL_TIM_PWM_Stop` 按上述实际 HAL 条件决定是否清 `CEN`。它分别记录强制与自然更新，是软件时序模型，不代替真实 HAL/示波器验证。
 
 这条软件路径没有执行器反馈、没有冗余硬件切断电路，不应作为飞行安全或硬件安全认证依据。
 

@@ -1,12 +1,12 @@
 /*
  * Register-level host model for the parts of TIM3 used by bsp_pwm.c.
  * With OCxPE=1, writing compare[] only changes the preload; active_compare[]
- * changes solely on an update event (natural UEV or EGR.UG).
+ * changes solely on an update event (natural UEV or EGR.UG). CEN gates CNT,
+ * and HAL_TIM_PWM_Stop clears CEN only after the last CCxE/CCxNE is disabled,
+ * matching this repository's STM32F1 HAL __HAL_TIM_DISABLE macro.
  */
 #include "stm32f1xx_hal.h"
 #include <string.h>
-
-#define FAKE_PWM_PERIOD_MS 20U
 
 TIM_TypeDef fake_tim3;
 TIM_HandleTypeDef htim3;
@@ -27,15 +27,13 @@ int fake_pwm_updates_while_enabled;
 bool fake_pwm_block_updates;
 uint32_t fake_pwm_tick_ms;
 
-static uint32_t s_elapsed_ms;
-
 static void apply_update_event(void)
 {
     for (unsigned i = 0U; i < 4U; ++i) {
         fake_tim3.active_compare[i] = fake_tim3.compare[i];
     }
     fake_tim3.SR |= TIM_FLAG_UPDATE;
-    s_elapsed_ms = 0U;
+    fake_tim3.CNT = 0U;
 }
 
 void fake_pwm_reset(void)
@@ -51,7 +49,6 @@ void fake_pwm_reset(void)
     fake_pwm_fail_start = fake_pwm_fail_stop = -1;
     fake_pwm_block_updates = false;
     fake_pwm_tick_ms = 0U;
-    s_elapsed_ms = 0U;
 }
 
 void fake_pwm_make_ready(void)
@@ -61,17 +58,31 @@ void fake_pwm_make_ready(void)
     fake_tim3.CCER = 0U;
     fake_tim3.SR = 0U;
     fake_tim3.CR1 = 0U;
+    fake_tim3.CNT = 0U;
+    memset(htim3.ChannelState, 0, sizeof(htim3.ChannelState));
     for (unsigned i = 0U; i < 4U; ++i) {
         fake_tim3.compare[i] = 1500U;
         fake_tim3.active_compare[i] = 1500U;
     }
-    s_elapsed_ms = 0U;
 }
 
 void fake_pwm_natural_update(void)
 {
     ++fake_pwm_natural_updates;
     apply_update_event();
+}
+
+void fake_pwm_advance_ms(uint32_t ms)
+{
+    fake_pwm_tick_ms += ms;
+    if (fake_pwm_block_updates || (fake_tim3.CR1 & TIM_CR1_CEN) == 0U) { return; }
+
+    for (uint32_t i = 0U; i < ms; ++i) {
+        fake_tim3.CNT += FAKE_PWM_TICKS_PER_MS;
+        if (fake_tim3.CNT >= FAKE_PWM_PERIOD_TICKS) {
+            fake_pwm_natural_update();
+        }
+    }
 }
 
 void fake_pwm_clear_calls(void)
@@ -96,12 +107,12 @@ HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *handle, uint32_t channel)
     fake_pwm_start_mask |= 1U << index;
     fake_pwm_ever_start_mask |= 1U << index;
     fake_pwm_start_active[index] = UINT32_MAX;
-    /* HAL_TIM_PWM_Start rejects a channel whose state is not READY (already BUSY). */
-    if ((fake_tim3.CCER & enable) != 0U) { return HAL_ERROR; }
+    /* HAL_TIM_PWM_Start checks ChannelState first; this is not a CCER read. */
+    if (handle->ChannelState[index] != 0U) { return HAL_ERROR; }
     if (fake_pwm_fail_start == (int)index) { return HAL_ERROR; }
 
+    handle->ChannelState[index] = 1U;
     fake_pwm_start_active[index] = fake_tim3.active_compare[index];
-    if ((fake_tim3.CR1 & TIM_CR1_CEN) == 0U) { s_elapsed_ms = 0U; }
     fake_tim3.CCER |= enable;
     fake_tim3.CR1 |= TIM_CR1_CEN;
     return HAL_OK;
@@ -120,10 +131,12 @@ HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *handle, uint32_t channel)
     if (fake_pwm_fail_stop == (int)index) { return HAL_ERROR; }
 
     fake_tim3.CCER &= ~enable;
-    if ((fake_tim3.CCER & TIM_CCER_CCxE_MASK) == 0U) {
+    /* Mirror __HAL_TIM_DISABLE: CEN is cleared only when all CCxE and CCxNE are off. */
+    if (((fake_tim3.CCER & TIM_CCER_CCxE_MASK) == 0U)
+        && ((fake_tim3.CCER & TIM_CCER_CCxNE_MASK) == 0U)) {
         fake_tim3.CR1 &= ~TIM_CR1_CEN;
-        s_elapsed_ms = 0U;
     }
+    handle->ChannelState[index] = 0U;
     return HAL_OK;
 }
 
@@ -144,12 +157,6 @@ HAL_StatusTypeDef HAL_TIM_GenerateEvent(TIM_HandleTypeDef *htim, uint32_t EventS
 
 uint32_t HAL_GetTick(void)
 {
-    ++fake_pwm_tick_ms;
-    if (!fake_pwm_block_updates && (fake_tim3.CR1 & TIM_CR1_CEN) != 0U) {
-        ++s_elapsed_ms;
-        if (s_elapsed_ms >= FAKE_PWM_PERIOD_MS) {
-            fake_pwm_natural_update();
-        }
-    }
+    fake_pwm_advance_ms(1U);
     return fake_pwm_tick_ms;
 }

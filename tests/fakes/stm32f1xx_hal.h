@@ -12,9 +12,13 @@ typedef struct {
     uint32_t CCER;              /* CC1E..CC4E output enables */
     uint32_t SR;                /* UIF */
     uint32_t CR1;               /* CEN */
+    uint32_t CNT;               /* counter, in the current 1 us timer ticks */
 } TIM_TypeDef;
 
-typedef struct { TIM_TypeDef *Instance; } TIM_HandleTypeDef;
+typedef struct {
+    TIM_TypeDef *Instance;
+    uint8_t ChannelState[4];    /* 0 = READY, 1 = BUSY, as used by PWM_Start */
+} TIM_HandleTypeDef;
 
 extern TIM_TypeDef fake_tim3;
 extern TIM_HandleTypeDef htim3;
@@ -47,9 +51,17 @@ extern uint32_t fake_pwm_tick_ms;
 #define TIM_CCER_CC3E 0x0100U
 #define TIM_CCER_CC4E 0x1000U
 #define TIM_CCER_CCxE_MASK (TIM_CCER_CC1E | TIM_CCER_CC2E | TIM_CCER_CC3E | TIM_CCER_CC4E)
+#define TIM_CCER_CC1NE 0x0004U
+#define TIM_CCER_CC2NE 0x0040U
+#define TIM_CCER_CC3NE 0x0400U
+#define TIM_CCER_CCxNE_MASK (TIM_CCER_CC1NE | TIM_CCER_CC2NE | TIM_CCER_CC3NE)
 #define TIM_FLAG_UPDATE 0x0001U
 #define TIM_EVENTSOURCE_UPDATE 0x0001U
 #define TIM_CR1_CEN 0x0001U
+
+/* Current TIM3/CubeMX setting: 1 MHz counter, ARR=19999, update every 20 ms. */
+#define FAKE_PWM_TICKS_PER_MS 1000U
+#define FAKE_PWM_PERIOD_TICKS 20000U
 
 #define __HAL_RCC_TIM3_IS_CLK_ENABLED() (fake_clock_enabled)
 #define __HAL_TIM_SET_COMPARE(__HANDLE__, __CHANNEL__, __VALUE__) \
@@ -70,6 +82,8 @@ void fake_pwm_reset(void);
 void fake_pwm_make_ready(void);
 /* Simulate a natural TIM3 update event: all four preloads become effective. */
 void fake_pwm_natural_update(void);
+/* Advance HAL tick by ms; a running TIM3 advances CNT and wraps at the period. */
+void fake_pwm_advance_ms(uint32_t ms);
 /* Clear per-test call accounting while preserving the simulated hardware state. */
 void fake_pwm_clear_calls(void);
 #endif

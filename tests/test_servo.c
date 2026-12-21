@@ -134,6 +134,24 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
 
+    /*
+     * RIGHT 没有被 HAL 的全局停表连带关闭：CEN=1 时 CNT 继续计数。
+     * 再次启动已运行的 RIGHT 不等待、不超时，也不改变它的有效脉宽或 CNT。
+     */
+    TEST_ASSERT_EQ_INT(Servo_Start(SERVO_ID_RIGHT), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
+    fake_pwm_advance_ms(7U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 7U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2200U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 2200U);
+
     /* 重复停止安全：仍只操作 LEFT，RIGHT 继续保持输出。 */
     fake_pwm_clear_calls();
     TEST_ASSERT_EQ_INT(Servo_Stop(SERVO_ID_LEFT), ERR_OK);
@@ -376,6 +394,59 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 800U);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
                        TIM_CCER_CC1E | TIM_CCER_CC2E);
+
+    /*
+     * RIGHT 运行中，LEFT 启动失败：回退只撤销 LEFT，HAL Stop 不得清 CEN。
+     * RIGHT 的 CCER/CNT/有效脉宽保持不变并可继续推进；Servo 不把 LEFT 记为运行。
+     */
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(Servo_Stop(SERVO_ID_LEFT), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 800U); /* disabled shadow */
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
+    fake_pwm_advance_ms(5U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 5U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(Servo_SetPulseUs(SERVO_ID_LEFT, 1300U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1300U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 800U);
+    fake_pwm_clear_calls();
+    fake_pwm_fail_start = 0;
+    TEST_ASSERT_EQ_INT(Servo_Start(SERVO_ID_LEFT), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 1U);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 1U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U); /* natural UEV, not a timer disable */
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U); /* rollback cancels preload */
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1300U); /* still disabled */
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
+    TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
+    fake_pwm_advance_ms(6U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 6U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
+
+    /* 失败没有被误记为运行：解除注入后重试必须真正调用 HAL 成功使能 LEFT。 */
+    fake_pwm_fail_start = -1;
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(Servo_Start(SERVO_ID_LEFT), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
+                       TIM_CCER_CC1E | TIM_CCER_CC2E);
+    TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
 
     /* 全程只触及 CH1/CH2，未启动或停止 CH3/CH4，也未在活动输出时强制 UG。 */
     TEST_ASSERT_EQ_INT(fake_pwm_ever_start_mask & ~3U, 0U);
