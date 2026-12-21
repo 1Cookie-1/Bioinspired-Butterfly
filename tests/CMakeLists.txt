@@ -86,6 +86,14 @@ target_compile_definitions(test_servo_control_enabled PRIVATE
     SERVO_SAFETY_MAX_PULSE_US=1800U)
 add_test(NAME test_servo_control_enabled COMMAND test_servo_control_enabled)
 
+add_executable(test_servo_pending_stop test_servo_pending_stop.c ${servo_control_test_sources})
+target_include_directories(test_servo_pending_stop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_servo_pending_stop PRIVATE
+    SERVO_SAFETY_RANGE_ENABLED=1U
+    SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_servo_pending_stop COMMAND test_servo_pending_stop)
+
 add_executable(test_servo_command_integration test_servo_command_integration.c
     fakes/uart_hal_fake.c fakes/pwm_hal_fake.c
     ../Application/app_link.c ../Modules/protocol/command_parser.c

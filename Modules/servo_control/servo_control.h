@@ -60,7 +60,10 @@ ErrorCode_e ServoControl_SetTarget(Servo_Id_e servo, uint32_t pulse_us);
  */
 ErrorCode_e ServoControl_Start(Servo_Id_e servo);
 
-/** @brief 停止指定通道；成功清目标有效性，失败锁存故障并停止两路。 */
+/**
+ * @brief 停止指定通道；只取消本路 pending/目标/运行状态，保留其他通道的
+ *        待启动请求。失败仍锁存故障并经全局清理取消所有 pending、停两路。
+ */
 ErrorCode_e ServoControl_Stop(Servo_Id_e servo);
 
 /** @brief 停止左右两路并清等待/目标有效性；故障态仍可调用。 */
@@ -82,6 +85,9 @@ ErrorCode_e ServoControl_HandleFault(ErrorCode_e reason);
 
 /** @brief 返回首个锁存的管理层故障；ERR_OK 正常。 */
 ErrorCode_e ServoControl_GetFault(void);
+
+/** @brief 只读诊断：返回执行层当前待启动逻辑通道掩码，不改状态。 */
+uint32_t ServoControl_GetPendingMask(void);
 
 /** @brief 复制单路状态用于诊断/测试；不改变状态，空指针返回 ERR_INVALID_PARAM。 */
 ErrorCode_e ServoControl_GetChannelStatus(Servo_Id_e servo,

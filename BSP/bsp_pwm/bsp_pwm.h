@@ -59,10 +59,15 @@ ErrorCode_e BSP_Pwm_StartChannel(Bsp_Pwm_Channel_e channel);
  *         ERR_TIMEOUT 自首次登记起超过两周期+1 ms，等待取消且目标未使能；
  *         ERR_HW_FAULT HAL 启动失败并已回退请求通道；ERR_INVALID_PARAM/
  *         ERR_INVALID_STATE。返回 ERR_BUSY 的调用立即返回、不忙等。
- * @note   同一时间只允许一个待处理批次；等待期间任何 Stop 会取消等待。
- *         仅主循环调用；活动输出期间绝不强制 UG。
+ * @note   同一时间只允许一个待处理批次；单路 Stop 只取消对应通道位，其他
+ *         已 waiting 的位保留。停止最后活动后若无自然更新，下次 Try 在确认
+ *         全部输出禁用且未超时后用 UG 提交并续启幸存通道。仅主循环调用；
+ *         存在任何活动输出时绝不强制 UG。
  */
 ErrorCode_e BSP_Pwm_TryStartChannels(uint32_t channel_mask);
+
+/** @brief 只读诊断：返回当前异步启动等待掩码（BSP 通道位），不改状态。 */
+uint32_t BSP_Pwm_GetPendingStartMask(void);
 
 /**
  * @brief  停止指定 PWM 通道，并撤销其预装载与有效比较值。

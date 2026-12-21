@@ -56,7 +56,7 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 
 - 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC 端 18 个可执行目标，新增默认禁用/测试夹具启用执行层及协议集成测试，覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM 回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
+- PC 端 19 个可执行目标，新增默认禁用/测试夹具启用执行层、协议集成与单路 Stop pending 局部取消回归；覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、停止最后活动后安全续启、StopAll/HandleFault全清、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM 回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
 
 ## 当前文件清单
 

@@ -218,13 +218,11 @@ ErrorCode_e ServoControl_Stop(Servo_Id_e servo)
     result = Servo_Stop(servo);
     if (result != ERR_OK) { return fatal_failure(result); }
 
-    /* BSP 的任何 Stop 都取消待启动批次；其他未输出通道保留已预设目标。 */
-    s_pending_mask = 0U;
-    for (unsigned i = 0U; i < (unsigned)SERVO_ID_COUNT; ++i) {
-        if (s_channels[i].state == SERVO_CONTROL_START_PENDING) {
-            s_channels[i].state = SERVO_CONTROL_OFF;
-        }
-    }
+    /*
+     * 单路 Stop 只取消本路 pending；另一条已接受的待启动请求及其目标保留，
+     * Poll 会继续完成它。StopAll/HandleFault 仍经 stop_channels_now 全清。
+     */
+    s_pending_mask &= ~SERVO_CHANNEL_MASK(servo);
     clear_channel(servo);
     return ERR_OK;
 }
@@ -305,6 +303,11 @@ ErrorCode_e ServoControl_GetFault(void)
 {
     if (!s_initialized && s_fault == ERR_OK) { return ERR_INVALID_STATE; }
     return s_fault;
+}
+
+uint32_t ServoControl_GetPendingMask(void)
+{
+    return s_initialized ? s_pending_mask : 0U;
 }
 
 ErrorCode_e ServoControl_GetChannelStatus(Servo_Id_e servo,

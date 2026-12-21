@@ -172,6 +172,21 @@ ErrorCode_e BSP_Pwm_TryStartChannels(uint32_t channel_mask)
     if (needed == 0U) { return ERR_OK; }
     if (s_pending_start_mask != 0U) {
         if (s_pending_start_mask != needed) { return ERR_BUSY; }
+        /*
+         * 单路 Stop 可能关掉最后的活动输出，TIM3 的 CEN 已被 HAL 清零，
+         * 不再有自然更新。只在确认所有活动输出均已禁用时，用 UG 提交
+         * 幸存通道的预装载并续启；活动输出仍在时绝不走此分支。
+         */
+        if (!any_output_enabled()) {
+            if ((HAL_GetTick() - s_pending_start_ms) >= PWM_UPDATE_TIMEOUT_MS) {
+                s_pending_start_mask = 0U;
+                return ERR_TIMEOUT;
+            }
+            s_pending_start_mask = 0U;
+            result = commit_preload_with_outputs_disabled();
+            if (result != ERR_OK) { return result; }
+            return start_channels_now(needed);
+        }
         if (__HAL_TIM_GET_FLAG(&htim3, TIM_FLAG_UPDATE) != 0U) {
             s_pending_start_mask = 0U;
             return start_channels_now(needed);
@@ -196,6 +211,11 @@ ErrorCode_e BSP_Pwm_TryStartChannels(uint32_t channel_mask)
     return ERR_BUSY;
 }
 
+uint32_t BSP_Pwm_GetPendingStartMask(void)
+{
+    return s_pending_start_mask;
+}
+
 ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel)
 {
     uint32_t hal_channel;
@@ -204,8 +224,8 @@ ErrorCode_e BSP_Pwm_StopChannel(Bsp_Pwm_Channel_e channel)
     if (!channel_valid(channel)) { return ERR_INVALID_PARAM; }
     if (!timer_ready()) { return ERR_INVALID_STATE; }
 
-    /* Stop 是安全清理，取消任何未完成的异步启动批次。 */
-    s_pending_start_mask = 0U;
+    /* 单路 Stop 只取消本通道的待启动位，其他通道的已接受请求必须保留。 */
+    s_pending_start_mask &= ~BSP_PWM_CHANNEL_MASK(channel);
     hal_channel = s_tim_channel[channel];
     if (HAL_TIM_PWM_Stop(&htim3, hal_channel) != HAL_OK) {
         /*
