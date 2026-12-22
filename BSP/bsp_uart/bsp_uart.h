@@ -93,6 +93,12 @@ Bsp_Uart_TxTicketState_e BSP_Uart_GetTxTicketState(const Bsp_Uart_TxTicket_t *ti
 uint16_t BSP_Uart_GetTxFree(Bsp_Uart_Instance_e instance);
 
 /**
+ * @brief 只读返回指定实例当前TX generation（包含未初始化/已Abort后的值）。
+ *        Abort或真正重新初始化递增；无效实例返回0。用于适配层确认旧所有权已失效。
+ */
+uint32_t BSP_Uart_GetTxGeneration(Bsp_Uart_Instance_e instance);
+
+/**
  * @brief  初始化 USART2 并启动单字节中断接收。
  *         先禁 USART2 NVIC、清挂起，调用 MX_USART2_UART_Init，成功挂接首字节后
  *         配置优先级 1/0（分组 4，高于 SysTick 15）最后使能 IRQ。

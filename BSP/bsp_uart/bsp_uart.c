@@ -353,6 +353,12 @@ uint16_t BSP_Uart_GetTxFree(Bsp_Uart_Instance_e instance)
     return (uint16_t)(tx->capacity - tx->count);
 }
 
+uint32_t BSP_Uart_GetTxGeneration(Bsp_Uart_Instance_e instance)
+{
+    const Bsp_UartTx_t *tx = tx_for_instance(instance);
+    return tx == NULL ? 0U : tx->generation;
+}
+
 void BSP_Uart_TxPoll(void)
 {
     if (!s_initialized) { return; }

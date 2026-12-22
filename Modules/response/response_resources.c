@@ -387,6 +387,31 @@ Response_ResourceResult_e ResponseResources_ReleaseTerminal(Response_MotionToken
     return RESPONSE_RESULT_OK;
 }
 
+Response_ResourceResult_e ResponseResources_AbandonUnsentTerminal(
+    Response_MotionToken_t *token)
+{
+    bool filled;
+
+    if (token == NULL) { return RESPONSE_RESULT_INVALID_PARAM; }
+    if (!motion_identity_matches(token, true)) { return RESPONSE_RESULT_INVALID_TOKEN; }
+    filled = s_motion.phase == RESPONSE_MOTION_TERMINAL_FILLED
+             && s_terminal.state == RESPONSE_TERMINAL_FILLED;
+    if (!filled
+        && !(s_motion.phase == RESPONSE_MOTION_PENDING_REPLY
+             && s_terminal.state == RESPONSE_TERMINAL_RESERVED)) {
+        return RESPONSE_RESULT_INVALID_STATE;
+    }
+
+    /* 未交BSP的预约/终态才可放弃；先失效清内容，再递增generation。 */
+    s_terminal.state = RESPONSE_TERMINAL_FREE;
+    s_terminal.txn_id = 0U;
+    clear_payload(s_terminal.payload, &s_terminal.length);
+    ++s_terminal.generation;
+    s_motion.terminal_done = true;
+    close_motion_if_done(token);
+    return RESPONSE_RESULT_OK;
+}
+
 Response_ResourceResult_e ResponseResources_AcquireOrdinary(Response_OrdinaryToken_t *token)
 {
     if (token == NULL) { return RESPONSE_RESULT_INVALID_PARAM; }

@@ -42,12 +42,16 @@ static bool s_emergency_valid;
 static Bsp_Uart_TxTicket_t s_normal_ticket[RESPONSE_RESOURCE_NORMAL_SLOTS];
 static bool s_normal_ticket_valid[RESPONSE_RESOURCE_NORMAL_SLOTS];
 static bool s_normal_no_ticket[RESPONSE_RESOURCE_NORMAL_SLOTS];
+static bool s_normal_pending_abort[RESPONSE_RESOURCE_NORMAL_SLOTS];
 static Bsp_Uart_TxTicket_t s_terminal_ticket;
 static bool s_terminal_ticket_valid;
 static bool s_terminal_no_ticket;
+static bool s_terminal_pending_abort;
 static Bsp_Uart_TxTicket_t s_emergency_ticket;
 static bool s_emergency_ticket_valid;
 static bool s_emergency_no_ticket;
+static bool s_emergency_pending_abort;
+static uint32_t s_transport_failure_generation;
 
 static void wire_char(WireFrame_t *frame, char ch)
 {
@@ -179,11 +183,48 @@ static void remember_normal_ticket(uint8_t slot, const Bsp_Uart_TxTicket_t *tick
     s_normal_no_ticket[slot] = false;
 }
 
+static void mark_transport_failure(uint32_t generation)
+{
+    s_transport_failed = true;
+    s_transport_failure_generation = generation;
+}
+
+static void mark_all_unsent_pending_abort(void)
+{
+    for (uint8_t i = 0U; i < RESPONSE_RESOURCE_NORMAL_SLOTS; ++i) {
+        Response_NormalSnapshot_t snapshot;
+        if (!s_ordinary_valid[i]
+            && !(s_motion_valid && s_motion_token.slot == i)) {
+            continue;
+        }
+        if (ResponseResources_GetNormalSnapshot(i, &snapshot) == RESPONSE_RESULT_OK
+            && snapshot.state == RESPONSE_SLOT_READY) {
+            s_normal_pending_abort[i] = true;
+        }
+    }
+    if (s_motion_valid) {
+        Response_TerminalSnapshot_t terminal;
+        if (ResponseResources_GetTerminalSnapshot(&terminal) == RESPONSE_RESULT_OK
+            && terminal.state == RESPONSE_TERMINAL_FILLED) {
+            s_terminal_pending_abort = true;
+        }
+    }
+    if (s_emergency_valid) {
+        Response_EmergencySnapshot_t emergency;
+        if (ResponseResources_GetEmergencySnapshot(&emergency) == RESPONSE_RESULT_OK
+            && (emergency.state == RESPONSE_EMERGENCY_READY
+                || emergency.state == RESPONSE_EMERGENCY_RESERVED)) {
+            s_emergency_pending_abort = true;
+        }
+    }
+}
+
 static SubmitResult_e submit_motion_normal(const Response_NormalSnapshot_t *snapshot)
 {
     Bsp_Uart_TxTicket_t ticket;
     Bsp_Uart_TxResult_e result;
     Response_ResourceResult_e recorded;
+    uint32_t generation = BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2);
 
     result = BSP_Uart_TryWriteFrame(BSP_UART_INSTANCE_USART2, snapshot->payload,
                                     snapshot->length, &ticket);
@@ -201,10 +242,11 @@ static SubmitResult_e submit_motion_normal(const Response_NormalSnapshot_t *snap
         if (recorded == RESPONSE_RESULT_OK) {
             s_normal_no_ticket[s_motion_token.slot] = true;
         }
-        s_transport_failed = true;
+        mark_transport_failure(generation);
         return SUBMIT_ERROR;
     }
-    s_transport_failed = true;
+    s_normal_pending_abort[s_motion_token.slot] = true;
+    mark_transport_failure(generation);
     return SUBMIT_ERROR;
 }
 
@@ -213,6 +255,7 @@ static SubmitResult_e submit_ordinary(uint8_t slot, const Response_NormalSnapsho
     Bsp_Uart_TxTicket_t ticket;
     Bsp_Uart_TxResult_e result;
     Response_ResourceResult_e recorded;
+    uint32_t generation = BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2);
 
     result = BSP_Uart_TryWriteFrame(BSP_UART_INSTANCE_USART2, snapshot->payload,
                                     snapshot->length, &ticket);
@@ -228,10 +271,11 @@ static SubmitResult_e submit_ordinary(uint8_t slot, const Response_NormalSnapsho
         recorded = ResponseResources_OnOrdinaryBspOutcome(&s_ordinary[slot],
                                                           RESPONSE_BSP_START_FAILED);
         if (recorded == RESPONSE_RESULT_OK) { s_normal_no_ticket[slot] = true; }
-        s_transport_failed = true;
+        mark_transport_failure(generation);
         return SUBMIT_ERROR;
     }
-    s_transport_failed = true;
+    s_normal_pending_abort[slot] = true;
+    mark_transport_failure(generation);
     return SUBMIT_ERROR;
 }
 
@@ -241,6 +285,7 @@ static SubmitResult_e submit_terminal(void)
     Bsp_Uart_TxTicket_t ticket;
     Bsp_Uart_TxResult_e result;
     Response_ResourceResult_e recorded;
+    uint32_t generation = BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2);
 
     if (!s_motion_valid
         || s_motion_token.state != RESPONSE_MOTION_TERMINAL_FILLED
@@ -264,10 +309,11 @@ static SubmitResult_e submit_terminal(void)
         recorded = ResponseResources_OnTerminalBspOutcome(&s_motion_token,
                                                           RESPONSE_BSP_START_FAILED);
         if (recorded == RESPONSE_RESULT_OK) { s_terminal_no_ticket = true; }
-        s_transport_failed = true;
+        mark_transport_failure(generation);
         return SUBMIT_ERROR;
     }
-    s_transport_failed = true;
+    s_terminal_pending_abort = true;
+    mark_transport_failure(generation);
     return SUBMIT_ERROR;
 }
 
@@ -277,6 +323,7 @@ static SubmitResult_e submit_emergency(void)
     Bsp_Uart_TxTicket_t ticket;
     Bsp_Uart_TxResult_e result;
     Response_ResourceResult_e recorded;
+    uint32_t generation = BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2);
 
     if (!s_emergency_valid
         || ResponseResources_GetEmergencySnapshot(&snapshot) != RESPONSE_RESULT_OK
@@ -299,10 +346,11 @@ static SubmitResult_e submit_emergency(void)
         recorded = ResponseResources_OnEmergencyBspOutcome(&s_emergency_token,
                                                            RESPONSE_BSP_START_FAILED);
         if (recorded == RESPONSE_RESULT_OK) { s_emergency_no_ticket = true; }
-        s_transport_failed = true;
+        mark_transport_failure(generation);
         return SUBMIT_ERROR;
     }
-    s_transport_failed = true;
+    s_emergency_pending_abort = true;
+    mark_transport_failure(generation);
     return SUBMIT_ERROR;
 }
 
@@ -348,7 +396,9 @@ static void reap_tickets(void)
         Bsp_Uart_TxTicketState_e state;
         if (!s_normal_ticket_valid[i]) { continue; }
         state = BSP_Uart_GetTxTicketState(&s_normal_ticket[i]);
-        if (state == BSP_UART_TX_TICKET_FAILED) { s_transport_failed = true; }
+        if (state == BSP_UART_TX_TICKET_FAILED) {
+            mark_transport_failure(s_normal_ticket[i].generation);
+        }
         if (state != BSP_UART_TX_TICKET_COMPLETE
             && state != BSP_UART_TX_TICKET_INVALID) {
             continue;
@@ -364,7 +414,9 @@ static void reap_tickets(void)
     }
     if (s_terminal_ticket_valid) {
         Bsp_Uart_TxTicketState_e state = BSP_Uart_GetTxTicketState(&s_terminal_ticket);
-        if (state == BSP_UART_TX_TICKET_FAILED) { s_transport_failed = true; }
+        if (state == BSP_UART_TX_TICKET_FAILED) {
+            mark_transport_failure(s_terminal_ticket.generation);
+        }
         if (state == BSP_UART_TX_TICKET_COMPLETE
             || state == BSP_UART_TX_TICKET_INVALID) {
             if (s_motion_valid) {
@@ -376,7 +428,9 @@ static void reap_tickets(void)
     }
     if (s_emergency_ticket_valid) {
         Bsp_Uart_TxTicketState_e state = BSP_Uart_GetTxTicketState(&s_emergency_ticket);
-        if (state == BSP_UART_TX_TICKET_FAILED) { s_transport_failed = true; }
+        if (state == BSP_UART_TX_TICKET_FAILED) {
+            mark_transport_failure(s_emergency_ticket.generation);
+        }
         if (state == BSP_UART_TX_TICKET_COMPLETE
             || state == BSP_UART_TX_TICKET_INVALID) {
             (void)ResponseResources_ReleaseEmergency(&s_emergency_token);
@@ -419,7 +473,12 @@ ErrorCode_e App_Link_Service(void)
     reap_tickets();
     if (s_transport_failed) { return ERR_HW_FAULT; }
     error = BSP_Uart_GetError();
-    if (error != ERR_OK) { return error; }
+    if (error != ERR_OK) {
+        /* BSP已有错误导致Try不会发生：所有未交接的READY/FILLED也需Abort后清理。 */
+        mark_all_unsent_pending_abort();
+        mark_transport_failure(BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2));
+        return error;
+    }
 
     if (s_draining) {
         uint8_t ignored;
@@ -637,15 +696,19 @@ void App_Link_Init(void)
         s_ordinary_valid[i] = false;
         s_normal_ticket_valid[i] = false;
         s_normal_no_ticket[i] = false;
+        s_normal_pending_abort[i] = false;
     }
     s_motion_valid = false;
     s_emergency_valid = false;
     s_terminal_ticket_valid = false;
     s_terminal_no_ticket = false;
+    s_terminal_pending_abort = false;
     s_emergency_ticket_valid = false;
     s_emergency_no_ticket = false;
+    s_emergency_pending_abort = false;
     s_draining = false;
     s_transport_failed = false;
+    s_transport_failure_generation = 0U;
     s_drain_calls = 0U;
     s_initialized = true;
 }
@@ -693,9 +756,49 @@ bool App_Link_HasCriticalWork(void)
 
 void App_Link_OnTransportAbort(void)
 {
+    uint32_t current_generation;
+    bool abort_confirmed;
+
     if (!s_initialized) { return; }
+    current_generation = BSP_Uart_GetTxGeneration(BSP_UART_INSTANCE_USART2);
+    abort_confirmed = current_generation != s_transport_failure_generation;
+    if (abort_confirmed) {
+        /*
+         * BSP接管的START_FAILED/ACCEPTED资源必须等真实Abort递增generation：
+         * START_FAILED没有Ticket用保存的代次确认；ACCEPTED由reap逐Ticket验证INVALID。
+         */
+        for (uint8_t i = 0U; i < RESPONSE_RESOURCE_NORMAL_SLOTS; ++i) {
+            if (s_normal_no_ticket[i]) {
+                if (s_motion_valid && s_motion_token.slot == i) {
+                    (void)ResponseResources_ReleaseNormal(&s_motion_token);
+                    release_closed_motion();
+                } else if (s_ordinary_valid[i]) {
+                    (void)ResponseResources_ReleaseOrdinary(&s_ordinary[i]);
+                    s_ordinary_valid[i] = false;
+                }
+                s_normal_no_ticket[i] = false;
+            }
+        }
+        if (s_terminal_no_ticket && s_motion_valid) {
+            (void)ResponseResources_ReleaseTerminal(&s_motion_token);
+            release_closed_motion();
+            s_terminal_no_ticket = false;
+        }
+        if (s_emergency_no_ticket && s_emergency_valid) {
+            (void)ResponseResources_ReleaseEmergency(&s_emergency_token);
+            s_emergency_valid = false;
+            s_emergency_no_ticket = false;
+        }
+        s_transport_failed = false;
+        reap_tickets();
+    }
+
+    /* BSP从未接管的READY/RESERVED/FILLED无Ticket，可安全放弃；不触碰BSP_OWNED。 */
     for (uint8_t i = 0U; i < RESPONSE_RESOURCE_NORMAL_SLOTS; ++i) {
-        if (s_normal_no_ticket[i]) {
+        Response_NormalSnapshot_t snapshot;
+        if (!s_normal_pending_abort[i]) { continue; }
+        if (ResponseResources_GetNormalSnapshot(i, &snapshot) == RESPONSE_RESULT_OK
+            && snapshot.state == RESPONSE_SLOT_READY) {
             if (s_motion_valid && s_motion_token.slot == i) {
                 (void)ResponseResources_ReleaseNormal(&s_motion_token);
                 release_closed_motion();
@@ -703,21 +806,42 @@ void App_Link_OnTransportAbort(void)
                 (void)ResponseResources_ReleaseOrdinary(&s_ordinary[i]);
                 s_ordinary_valid[i] = false;
             }
-            s_normal_no_ticket[i] = false;
+        }
+        s_normal_pending_abort[i] = false;
+    }
+    if (s_terminal_pending_abort && s_motion_valid) {
+        Response_TerminalSnapshot_t snapshot;
+        if (ResponseResources_GetTerminalSnapshot(&snapshot) == RESPONSE_RESULT_OK
+            && (snapshot.state == RESPONSE_TERMINAL_RESERVED
+                || snapshot.state == RESPONSE_TERMINAL_FILLED)) {
+            (void)ResponseResources_AbandonUnsentTerminal(&s_motion_token);
+            release_closed_motion();
+        }
+        s_terminal_pending_abort = false;
+    }
+    if (s_emergency_pending_abort && s_emergency_valid) {
+        Response_EmergencySnapshot_t snapshot;
+        if (ResponseResources_GetEmergencySnapshot(&snapshot) == RESPONSE_RESULT_OK
+            && (snapshot.state == RESPONSE_EMERGENCY_READY
+                || snapshot.state == RESPONSE_EMERGENCY_RESERVED)) {
+            (void)ResponseResources_ReleaseEmergency(&s_emergency_token);
+            s_emergency_valid = false;
+        }
+        s_emergency_pending_abort = false;
+    }
+    /*
+     * PENDING响应虽已交BSP（START_FAILED或Abort后Ticket失效），其终态从未
+     * 生成、T仍RESERVED；传输已终止，一并在确认Abort后撤销该未用预约。
+     */
+    if (abort_confirmed && s_motion_valid
+        && s_motion_token.state == RESPONSE_MOTION_PENDING_REPLY) {
+        Response_TerminalSnapshot_t snapshot;
+        if (ResponseResources_GetTerminalSnapshot(&snapshot) == RESPONSE_RESULT_OK
+            && snapshot.state == RESPONSE_TERMINAL_RESERVED) {
+            (void)ResponseResources_AbandonUnsentTerminal(&s_motion_token);
+            release_closed_motion();
         }
     }
-    if (s_terminal_no_ticket && s_motion_valid) {
-        (void)ResponseResources_ReleaseTerminal(&s_motion_token);
-        release_closed_motion();
-        s_terminal_no_ticket = false;
-    }
-    if (s_emergency_no_ticket && s_emergency_valid) {
-        (void)ResponseResources_ReleaseEmergency(&s_emergency_token);
-        s_emergency_valid = false;
-        s_emergency_no_ticket = false;
-    }
-    s_transport_failed = false;
-    reap_tickets();
 }
 
 uint32_t App_Link_GetRxCount(void)

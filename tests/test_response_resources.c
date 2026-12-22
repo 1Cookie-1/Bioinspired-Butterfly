@@ -1092,6 +1092,101 @@ static void test_init_invalidates_all_old_tokens_without_reusing_generation(void
     TEST_ASSERT_EQ_INT(new_ordinary.slot, 0U);
 }
 
+static void test_abandon_unsent_terminal_only_and_reject_bsp_owned(void)
+{
+    Response_MotionToken_t motion;
+    Response_MotionToken_t stale;
+    Response_TerminalSnapshot_t before;
+    Response_TerminalSnapshot_t after;
+    Response_NormalSnapshot_t normal;
+
+    /* 尚未填终态的T RESERVED可在确认不交BSP时放弃。 */
+    ResponseResources_Init();
+    motion = acquired_motion();
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishPending(&motion, payload_a, 6U), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_OnNormalBspOutcome(&motion, RESPONSE_BSP_ACCEPTED),
+                       RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseNormal(&motion), RESPONSE_RESULT_OK);
+    before = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(before.state, RESPONSE_TERMINAL_RESERVED);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(motion.state, RESPONSE_MOTION_CLOSED);
+    after = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(after.txn_id, 0U);
+    TEST_ASSERT_EQ_INT(after.generation, before.generation + 1U);
+    check_payload(after.payload, after.payload, 0U);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion),
+                       RESPONSE_RESULT_INVALID_TOKEN);
+    TEST_ASSERT_EQ_INT(terminal_snapshot().generation, after.generation);
+
+    /* 普通槽未释放时放弃FILLED只结束T，Token仍可释放原普通槽。 */
+    motion = acquired_motion();
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishPending(&motion, payload_a, 6U), RESPONSE_RESULT_OK);
+    stale = motion;
+    TEST_ASSERT_EQ_INT(ResponseResources_OnNormalBspOutcome(&motion, RESPONSE_BSP_ACCEPTED),
+                       RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_FillTerminal(&motion, payload_b, 4U), RESPONSE_RESULT_OK);
+    before = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(before.state, RESPONSE_TERMINAL_FILLED);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&stale),
+                       RESPONSE_RESULT_INVALID_TOKEN);
+    TEST_ASSERT_EQ_INT(terminal_snapshot().generation, before.generation);
+    check_payload(terminal_snapshot().payload, payload_b, 4U);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion), RESPONSE_RESULT_OK);
+    after = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(after.generation, before.generation + 1U);
+    TEST_ASSERT_EQ_INT(after.txn_id, 0U);
+    TEST_ASSERT_EQ_INT(after.length, 0U);
+    TEST_ASSERT_EQ_INT(motion.state, RESPONSE_MOTION_TERMINAL_FILLED);
+    TEST_ASSERT_EQ_INT(ResponseResources_IsMotionTokenValid(&motion), 1);
+    normal = normal_snapshot(motion.slot);
+    TEST_ASSERT_EQ_INT(normal.state, RESPONSE_SLOT_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion),
+                       RESPONSE_RESULT_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(terminal_snapshot().state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(terminal_snapshot().generation, after.generation);
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseNormal(&motion), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(motion.state, RESPONSE_MOTION_CLOSED);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion),
+                       RESPONSE_RESULT_INVALID_TOKEN);
+
+    /* BSP_OWNED（Ticket仍有效）绝不能借放弃接口或旧Token释放。 */
+    motion = acquired_motion();
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishPending(&motion, payload_a, 6U), RESPONSE_RESULT_OK);
+    stale = motion;
+    TEST_ASSERT_EQ_INT(ResponseResources_OnNormalBspOutcome(&motion, RESPONSE_BSP_ACCEPTED),
+                       RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_FillTerminal(&motion, payload_d, 5U), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_OnTerminalBspOutcome(&motion, RESPONSE_BSP_ACCEPTED),
+                       RESPONSE_RESULT_OK);
+    before = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(before.state, RESPONSE_TERMINAL_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion),
+                       RESPONSE_RESULT_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&stale),
+                       RESPONSE_RESULT_INVALID_TOKEN);
+    stale.generation = motion.generation;
+    stale.state = RESPONSE_MOTION_TERMINAL_FILLED;
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&stale),
+                       RESPONSE_RESULT_INVALID_STATE);
+    after = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_TERMINAL_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(after.generation, before.generation);
+    TEST_ASSERT_EQ_INT(after.txn_id, before.txn_id);
+    TEST_ASSERT_EQ_INT(after.length, before.length);
+    check_payload(after.payload, payload_d, 5U);
+    TEST_ASSERT_EQ_INT(ResponseResources_IsMotionTokenValid(&motion), 1);
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseNormal(&motion), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseTerminal(&motion), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(motion.state, RESPONSE_MOTION_CLOSED);
+    after = terminal_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(ResponseResources_AbandonUnsentTerminal(&motion),
+                       RESPONSE_RESULT_INVALID_TOKEN);
+}
+
 int main(void)
 {
     test_init_and_all_ordinary_slots_lifecycle();
@@ -1108,5 +1203,6 @@ int main(void)
     test_transaction_id_wrap_never_returns_zero();
     test_transaction_id_skips_live_motion_and_does_not_hold_completed_tickets();
     test_init_invalidates_all_old_tokens_without_reusing_generation();
+    test_abandon_unsent_terminal_only_and_reject_bsp_owned();
     TEST_SUMMARY();
 }

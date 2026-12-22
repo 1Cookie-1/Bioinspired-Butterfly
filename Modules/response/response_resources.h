@@ -179,6 +179,15 @@ Response_ResourceResult_e ResponseResources_ReleaseNormal(Response_MotionToken_t
  */
 Response_ResourceResult_e ResponseResources_ReleaseTerminal(Response_MotionToken_t *token);
 
+/**
+ * @brief 仅放弃尚未交给BSP的T：PENDING_REPLY+RESERVED 或 TERMINAL_FILLED+FILLED。
+ *        校验Token/generation/phase与T状态；先失效清内容再增generation并置
+ *        terminal_done。任何BSP_OWNED（包括尚未完成Ticket）一律INVALID_STATE；
+ *        不得用本接口释放已交BSP的资源。旧Token/重复调用无副作用。
+ */
+Response_ResourceResult_e ResponseResources_AbandonUnsentTerminal(
+    Response_MotionToken_t *token);
+
 /** @brief 取得一个非事务普通响应槽（RESERVED）；不会使用E或T。 */
 Response_ResourceResult_e ResponseResources_AcquireOrdinary(Response_OrdinaryToken_t *token);
 

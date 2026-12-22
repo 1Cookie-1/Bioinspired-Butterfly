@@ -590,11 +590,231 @@ static void test_abort_invalidates_tickets_before_release(void)
     TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
     TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
     TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED); /* PENDING Ticket不提前释放 */
+    /* 即使误调清理钩子，只要Abort未改变generation，仍不得释放BSP_OWNED。 */
+    App_Link_OnTransportAbort();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
     TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
     TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0); /* 普通PONG不是关键事务 */
     TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK); /* 旧Ticket INVALID只释放它自己的槽 */
     TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
     TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    /* Abort/reinit新generation可正常发送；旧Ticket对象已随旧槽清理，不可能释放新槽。 */
+    TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_OK);
+    fake_uart2_reset_capture();
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PONG\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+}
+
+static void block_usart2_with_raw_frames(void)
+{
+    TEST_ASSERT_EQ_INT(BSP_Uart_WriteByte((uint8_t)'A'), ERR_OK);
+    for (unsigned i = 0U; i < BSP_UART_TX_CAPACITY; ++i) {
+        TEST_ASSERT_EQ_INT(BSP_Uart_WriteByte((uint8_t)(i + 1U)), ERR_OK);
+    }
+    TEST_ASSERT_EQ_INT(BSP_Uart_GetTxFree(BSP_UART_INSTANCE_USART2), 0U);
+}
+
+static void latch_uart_channel_error(void)
+{
+    fake_uart_inject_error(HAL_UART_ERROR_FE);
+    BSP_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(BSP_Uart_GetError(), ERR_HW_FAULT);
+}
+
+static void abort_and_cleanup_app_link(void)
+{
+    TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
+    App_Link_OnTransportAbort();
+}
+
+static void test_channel_error_cleans_ready_ordinary_only_after_abort(void)
+{
+    Response_NormalSnapshot_t snapshot;
+
+    fresh_all();
+    block_usart2_with_raw_frames();
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(snapshot.length, 6U);
+    TEST_ASSERT(memcmp(snapshot.payload, "PONG\r\n", 6U) == 0);
+    latch_uart_channel_error();
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    /* 非接受型错误没有BSP所有权，但资源须保留到Abort清理钩子确认。 */
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    abort_and_cleanup_app_link();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(snapshot.length, 0U);
+    assert_resources_free();
+}
+
+static void test_not_initialized_error_cleans_ready_ordinary(void)
+{
+    Response_NormalSnapshot_t snapshot;
+
+    fresh_all();
+    block_usart2_with_raw_frames();
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK); /* 模拟提交前发送实例已不可用 */
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    App_Link_OnTransportAbort();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(snapshot.length, 0U);
+    assert_resources_free();
+}
+
+static void test_channel_error_cleans_started_motion_ready_and_token(void)
+{
+    Response_NormalSnapshot_t snapshot;
+    Response_TerminalSnapshot_t terminal;
+    App_Link_Stats_t stats;
+
+    fresh_all();
+    block_usart2_with_raw_frames();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(snapshot.txn_id, 1U);
+    TEST_ASSERT(memcmp(snapshot.payload, "STARTED,1\r\n", 11U) == 0);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FREE);
+    latch_uart_channel_error();
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(ResponseResources_IsMotionTokenValid(&(Response_MotionToken_t){0}), 0);
+    abort_and_cleanup_app_link();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(snapshot.length, 0U);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FREE);
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.servo_execute_calls, 1U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+}
+
+static void test_start_failed_pending_abort_leaves_no_terminal_reservation(void)
+{
+    Response_NormalSnapshot_t snapshot;
+    Response_TerminalSnapshot_t terminal;
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    fake_usart2_force_error_remaining = 1;
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 2U);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(snapshot.txn_id, 2U);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_RESERVED);
+    TEST_ASSERT_EQ_INT(terminal.txn_id, 2U);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT); /* START_FAILED不能重交 */
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 1);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_RESERVED);
+    abort_and_cleanup_app_link();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(terminal.txn_id, 0U);
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0);
+    assert_resources_free();
+}
+
+static void test_channel_error_cleans_filled_terminal(void)
+{
+    Response_NormalSnapshot_t snapshot;
+    Response_TerminalSnapshot_t terminal;
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PENDING,2\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    fake_uart2_reset_capture();
+    block_usart2_with_raw_frames();
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FILLED);
+    TEST_ASSERT_EQ_INT(terminal.txn_id, 2U);
+    TEST_ASSERT(memcmp(terminal.payload, "STARTED,2\r\n", 11U) == 0);
+    latch_uart_channel_error();
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FILLED);
+    TEST_ASSERT_EQ_INT(terminal.txn_id, 2U);
+    abort_and_cleanup_app_link();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FREE);
+    TEST_ASSERT_EQ_INT(terminal.txn_id, 0U);
+    TEST_ASSERT_EQ_INT(terminal.length, 0U);
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0);
+}
+
+static void test_channel_error_cleans_emergency_ready(void)
+{
+    Response_EmergencySnapshot_t emergency;
+
+    fresh_all();
+    block_usart2_with_raw_frames();
+    deliver("S\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&emergency), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(emergency.state, RESPONSE_EMERGENCY_READY);
+    TEST_ASSERT_EQ_INT(emergency.txn_id, 1U);
+    TEST_ASSERT_EQ_INT(emergency.length, 11U);
+    TEST_ASSERT(memcmp(emergency.payload, "STOPPED,1\r\n", 11U) == 0);
+    latch_uart_channel_error();
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&emergency), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(emergency.state, RESPONSE_EMERGENCY_READY);
+    TEST_ASSERT_EQ_INT(emergency.txn_id, 1U);
+    abort_and_cleanup_app_link();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&emergency), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(emergency.state, RESPONSE_EMERGENCY_FREE);
+    TEST_ASSERT_EQ_INT(emergency.length, 0U);
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0);
 }
 
 int main(void)
@@ -619,5 +839,11 @@ int main(void)
     test_uart_no_space_retries_same_frame_without_duplication();
     test_start_failed_is_terminal_not_retry_and_abort_releases();
     test_abort_invalidates_tickets_before_release();
+    test_channel_error_cleans_ready_ordinary_only_after_abort();
+    test_not_initialized_error_cleans_ready_ordinary();
+    test_channel_error_cleans_started_motion_ready_and_token();
+    test_start_failed_pending_abort_leaves_no_terminal_reservation();
+    test_channel_error_cleans_filled_terminal();
+    test_channel_error_cleans_emergency_ready();
     TEST_SUMMARY();
 }
