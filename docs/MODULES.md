@@ -17,8 +17,8 @@
 | `Application/app.*`、`app_entry.c` | 初始化错误传播、首因锁存、故障停止驱动/PWM、阻止失败后调度；在 UART BSP 后调用 `BSP_DebugUart_Init` 并单独记录 `APP_FAULT_DEBUG_INIT` | **已实现**（PC 失败注入/组合测试；其他生成代码内部死循环边界仍存在） |
 | `Modules/protocol/command_parser.*` | 纯逻辑有界 ASCII 流式行解析：最多 32 命令字符，LF/CRLF、P/L/R/B/S、uint32_t 十进制检查、空/未知/多余/非法/溢出错误、超长丢弃到 LF 后恢复；只输出意图和值，无 HAL/Servo/Actuator 依赖 | **已实现并通过 PC 测试**；不执行任何舵机动作 |
 | `Modules/servo_control/servo_control.*` | 专用双通道执行管理：安全范围门控、预设有效目标、不启动于未预设、左右独立、非阻塞批量启动 Poll、S 停两路、启停/设值失败锁存并回同步；不直接访问 HAL/PWM | **已实现并通过主机测试**；生产安全范围默认禁用，实际动作未验收 |
-| `Modules/response/response_resources.*` | 独立于App_Link的响应资源管理器：普通槽3、紧急槽E1、终态槽T1硬隔离，固定32字节载荷；原子预约普通槽+T+非零16位事务ID；显式BSP结果驱动的所有权、Token generation/state校验、旧Token拒绝、E溢出计数、ID回绕跳过存活ID。纯主循环、无HAL/字符串/动态内存 | **已实现并通过主机测试**；尚未接入App_Link/BSP适配，未参与固件运行路径 |
-| `Application/app_link.*` | UART 消费/调试镜像/解析后分派：原始字节仍复制到 USART1；P 仅回 PONG 不调执行层；合法 L/R/B/S 调 `ServoControl_Execute`，硬件执行错误返回 App；语法/安全拒绝/待启动仍只回原 `OK,PARSED` | **已实现**（默认安全配置下不运动；文本响应不证明执行成功） |
+| `Modules/response/response_resources.*` | 独立于App_Link的响应资源管理器：普通槽3、紧急槽E1、终态槽T1硬隔离，固定32字节载荷；原子预约普通槽+T+非零16位事务ID；显式BSP结果驱动的所有权、Token generation/state校验、旧Token拒绝、E溢出计数、ID回绕跳过存活ID；另提供紧急结果两阶段预约/填写。纯主循环、无HAL/字符串/动态内存 | **已实现并通过主机测试**；阶段3已接入App_Link，仍仅主循环 |
+| `Application/app_link.*` | 阶段3响应适配：保留UART消费/调试镜像/Parser；PONG与ERR保持；L/R/B先原子预约普通槽+T+ID并检查执行状态，再调用ServoControl并映射REJECTED/ACCEPTED/STARTED/PENDING/FAILED；S始终StopAll、旧pending取消与E结果；Ticket完成/失效后释放资源；普通资源满持续消费RX并丢弃非动作回复/未执行动作，记录统计；Servo故障后非阻塞有界泵送关键终态。 | **已实现并通过主机测试**；默认安全禁用不变、无实物确认；普通饱和可静默UNKNOWN、不保证发送期限 |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |
 | `Common/error_code.*` | 统一错误码枚举与名称字符串 | **已实现**（有 PC 测试） |

@@ -18,7 +18,7 @@ Application ──> BSP ──> Core / Drivers (HAL)
 Modules/actuator ──> Common
 Modules/servo ──> BSP/bsp_pwm
 Application/app_link ──> Modules/protocol/command_parser（纯逻辑，无 HAL）
-Modules/response/response_resources（纯逻辑资源状态机，当前无Application/ISR调用者）
+Application/app_link ──> Modules/response/response_resources（主循环资源状态机，无ISR调用者）
 Application/app_link ──> Modules/servo_control ──> Modules/servo ──> BSP/bsp_pwm
 Application/app_link ──> BSP/bsp_uart ──> USART2 RX/TX 中断 / USART1 调试 TX 中断
 Control ──> 仅记录后续算法准入条件，本阶段无代码
@@ -37,7 +37,7 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 - 采用 GNU ld 的 `--wrap=main`：启动文件 `startup_stm32f103xb.s` 对 `main` 的调用被重定向到 `Application/app_entry.c` 的 `__wrap_main`，因此无需改写 `main` 入口；`main.c` 仅随 `.ioc` 更新外设初始化列表。
 - `__wrap_main` 调用 `App_Init()`：状态机冷启动 → `Bsp_Board_Init()`（HAL/时钟/生成外设初始化，TIM3 就绪后立即停止 PWM）→ PWM 停止检查 → `ServoControl_Init`（内部调用 `Servo_Init`，只停止/准备 CH1/CH2，不启动）→ `BSP_Uart_Init` → `BSP_DebugUart_Init` → 时间/GPIO → 调度器 → INIT_DONE 进入 IDLE。`App_Loop` 先 `ServoControl_Poll` 推进非阻塞启动，再调度器、App_Link（推进 UART TX、有界消费 RX；原始字节进 USART1 调试并解析；P 回 PONG；合法 L/R/B/S 交 `ServoControl_Execute`，执行层按默认禁用的安全配置决定是否访问 Servo；UART 响应仍为语法确认）再 `Bsp_Board_Idle()` WFI。执行层硬件失败以 `APP_FAULT_SERVO_EXEC` 进入同一故障停机。
 - 故障先保存来源和原始错误码，再撤销执行器许可、调用 `ServoControl_HandleFault` 经 Servo 尝试停两路并同步每路状态、停止 PWM，最后 `BSP_Uart_Abort` 同时取消 USART2 接收/响应发送。停止错误另存 `App_GetStopError()`，不覆盖首因。PWM 单通道停止失败仍尝试其余通道并清零全部 CCR；未初始化的 TIM3 不访问寄存器。
-- 应用初始化经 `ServoControl_Init()` 调用 Servo；主循环从链路取得运行时 USART2 RX/响应 TX 错误以 `APP_FAULT_UART`，执行层锁存错误由 App 检查以 `APP_FAULT_SERVO_EXEC`。`Modules/protocol` 仍只把行解析为意图/数值或错误，不访问 Servo/PWM；`App_Link` 只调用 `ServoControl_Execute`，不直接调用 Servo 或 BSP PWM。`ServoControl` 默认安全配置禁用，拒绝全部运动动作且不改 PWM；S 始终可经管理动作真实停两路。启用的测试夹具不是生产配置。`OK,PARSED` 不代表实际执行成功或到位。专用两通道执行层不向通用 Actuator 单实例 SERVO 槽注册，避免通道混淆；Actuator 自身仍未注册具体驱动。状态机命令仍不使能舵机。
+- 阶段3起 `App_Link` 通过 `ResponseResources`先准入再执行：L/R/B同步结果按真实Servo返回映射为REJECTED/ACCEPTED/STARTED/FAILED，异步等待为PENDING后唯一终态；B是单事务；S永远尝试StopAll，旧pending先转CANCELED，新结果用独立E槽。响应只经整帧接口入USART2，BSP ACCEPTED后保存Ticket且不提前释放；COMPLETE或Abort使Ticket INVALID后才归还资源；NO_SPACE原帧重试，START_FAILED进入故障收尾。普通资源不足继续有界消费RX、丢弃可选回复或在调用Servo前静默丢动作，不长期禁NVIC。Servo故障仍先硬件停机，再最多 `APP_LINK_FAULT_DRAIN_BUDGET` 次主循环泵送关键终态，超预算/错误即Abort；这是有界迭代非实时期限保证。无ACK，饱和或断链时手机可能UNKNOWN。`Modules/protocol`仍只解析，不访问Servo/PWM；默认安全范围仍禁用。专用执行层不向通用Actuator注册；状态机命令仍不使能舵机。
 - 状态机为纯逻辑（`INIT / IDLE / READY / RUNNING / ERROR`），当前只影响 LED 指示，不直接使能执行器。软件关闭 PWM 不等于证明外部电路进入安全电平，仍需板上实测。
 - 状态机普通队列容量 8。FAULT 同步锁存，不入队；STOP 清空旧事件并设置独立优先标志，停止处理前拒绝新的普通事件。INIT/IDLE 的 STOP 幂等，ERROR 不受普通事件影响。无效参数报错；非法迁移返回错误，由调度器/应用转入故障停机；非法状态直接锁存。
 - `App_State_Init()` 重复调用不会复位状态/首因；`App_Init()` 成功后重复调用为幂等，失败后不可恢复。唯一恢复路径是 MCU 复位（重新初始化静态存储）；没有运行时清故障 API。
@@ -57,7 +57,7 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 
 - 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC 端 22 个可执行目标，包含默认禁用/测试夹具启用执行层、协议集成、单路 Stop pending 局部取消、阶段1整帧UART提交/TX Ticket/generation/回绕，以及阶段2普通3/E1/T1资源所有权、Token防重放、原子预约和16位ID回绕/跳过存活ID回归；覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、停止最后活动后安全续启、StopAll/HandleFault全清、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
+- PC 端 22 个可执行目标，包含阶段3真实App_Link协议/资源/UART Ticket集成、阶段2普通3/E1/T1所有权/防重放/原子预约/ID回绕、阶段1整帧UART/Ticket/generation及原有执行层回归；覆盖同步/异步、双通道单终态、S取消与E溢出、NO_SPACE重试、START_FAILED/Abort失效、饱和RX消费、故障停机后关键报告泵送及默认安全拒绝。仍全部使用主机替身；无真实 HAL、蓝牙空口、手机动作或实物安全结论。
 
 ## 当前文件清单
 

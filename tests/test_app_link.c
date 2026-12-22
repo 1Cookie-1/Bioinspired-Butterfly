@@ -7,6 +7,7 @@
 static void fresh_case(void)
 {
     (void)BSP_Uart_Abort();
+    App_Link_OnTransportAbort();
     fake_uart_reset();
 }
 

@@ -27,7 +27,12 @@ ErrorCode_e BSP_Uart_Init(void) { ++uart_inits; return ERR_OK; }
 ErrorCode_e BSP_DebugUart_Init(void) { ++debug_inits; return ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++pwm_stops; return ERR_OK; }
 ErrorCode_e BSP_Uart_Abort(void) { ++uart_aborts; return ERR_OK; }
+void App_Link_Init(void) {}
 ErrorCode_e App_Link_Poll(void) { return link_result; }
+ErrorCode_e App_Link_Service(void) { return ERR_OK; }
+void App_Link_NotifyServoFault(ErrorCode_e reason) { (void)reason; }
+bool App_Link_HasCriticalWork(void) { return false; }
+void App_Link_OnTransportAbort(void) {}
 static ErrorCode_e driver_init(void *cfg) { (void)cfg; return ERR_OK; }
 static ErrorCode_e driver_enable(void) { ++enables; return ERR_OK; }
 static ErrorCode_e driver_stop(void) { ++actuator_stops; return ERR_OK; }

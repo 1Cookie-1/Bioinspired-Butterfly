@@ -289,7 +289,9 @@ static void test_emergency_never_overwrites_and_counts_overflow(void)
     new_token = sentinel;
     TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergency(payload_b, 4U, &new_token),
                        RESPONSE_RESULT_OVERFLOW);
-    TEST_ASSERT(memcmp(&new_token, &sentinel, sizeof(sentinel)) == 0);
+    TEST_ASSERT(memcmp(&new_token, &sentinel, sizeof(sentinel)) != 0);
+    TEST_ASSERT_EQ_INT(new_token.generation, 0U);
+    TEST_ASSERT_EQ_INT(new_token.txn_id, 0U);
     after = emergency_snapshot();
     TEST_ASSERT_EQ_INT(after.state, before.state);
     TEST_ASSERT_EQ_INT(after.generation, before.generation);
@@ -354,6 +356,70 @@ static void test_emergency_never_overwrites_and_counts_overflow(void)
                        RESPONSE_RESULT_OK);
     TEST_ASSERT_EQ_INT(emergency_snapshot().state, RESPONSE_EMERGENCY_BSP_OWNED);
     TEST_ASSERT_EQ_INT(ResponseResources_ReleaseEmergency(&new_token), RESPONSE_RESULT_OK);
+}
+
+static void test_emergency_failed_publish_always_clears_reused_output_token(void)
+{
+    Response_EmergencyToken_t token;
+    Response_EmergencyToken_t saved_token;
+    Response_EmergencySnapshot_t before;
+    Response_EmergencySnapshot_t after;
+    Response_ResourceStats_t stats;
+
+    ResponseResources_Init();
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergency(payload_a, 6U, &token),
+                       RESPONSE_RESULT_OK);
+    saved_token = token;
+    before = emergency_snapshot();
+
+    /* 参数错误：复用原有效Token作为输出，失败后它必须被清零。 */
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergency(NULL, 6U, &token),
+                       RESPONSE_RESULT_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(token.generation, 0U);
+    TEST_ASSERT_EQ_INT(token.txn_id, 0U);
+    /* 故意恢复旧Token，再在E满的失败路径复用它。 */
+    token = saved_token;
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergency(payload_b, 4U, &token),
+                       RESPONSE_RESULT_OVERFLOW);
+    TEST_ASSERT_EQ_INT(token.generation, 0U);
+    TEST_ASSERT_EQ_INT(token.txn_id, 0U);
+    after = emergency_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_EMERGENCY_READY);
+    TEST_ASSERT_EQ_INT(after.generation, before.generation);
+    TEST_ASSERT_EQ_INT(after.txn_id, before.txn_id);
+    TEST_ASSERT_EQ_INT(after.length, before.length);
+    check_payload(after.payload, payload_a, 6U);
+    stats = stats_snapshot();
+    TEST_ASSERT_EQ_INT(stats.emergency_results_stored, 1U);
+    TEST_ASSERT_EQ_INT(stats.emergency_overflows, 1U);
+
+    /* 两阶段接口：Reserve给ID，填入含该ID的文本后才能READY并交接所有权。 */
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseEmergency(&saved_token), RESPONSE_RESULT_OK);
+    memset(&token, 0xCC, sizeof(token));
+    TEST_ASSERT_EQ_INT(ResponseResources_ReserveEmergency(&token), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(token.txn_id, 2U);
+    after = emergency_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_EMERGENCY_RESERVED);
+    TEST_ASSERT_EQ_INT(after.txn_id, token.txn_id);
+    TEST_ASSERT_EQ_INT(after.length, 0U);
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergencyPayload(&token, NULL, 1U),
+                       RESPONSE_RESULT_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(emergency_snapshot().state, RESPONSE_EMERGENCY_RESERVED);
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergencyPayload(&token, payload_c, 2U),
+                       RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_PublishEmergencyPayload(&token, payload_b, 4U),
+                       RESPONSE_RESULT_INVALID_STATE);
+    after = emergency_snapshot();
+    TEST_ASSERT_EQ_INT(after.state, RESPONSE_EMERGENCY_READY);
+    TEST_ASSERT_EQ_INT(after.txn_id, token.txn_id);
+    TEST_ASSERT_EQ_INT(after.length, 2U);
+    check_payload(after.payload, payload_c, 2U);
+    TEST_ASSERT_EQ_INT(ResponseResources_OnEmergencyBspOutcome(&token, RESPONSE_BSP_ACCEPTED),
+                       RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_ReleaseEmergency(&token), RESPONSE_RESULT_OK);
+    stats = stats_snapshot();
+    TEST_ASSERT_EQ_INT(stats.emergency_results_stored, 2U);
+    TEST_ASSERT_EQ_INT(stats.emergency_overflows, 1U);
 }
 
 static void test_ordinary_cannot_occupy_e_or_t_or_forge_motion_owner(void)
@@ -1031,6 +1097,7 @@ int main(void)
     test_init_and_all_ordinary_slots_lifecycle();
     test_payload_bounds_and_invalid_arguments();
     test_emergency_never_overwrites_and_counts_overflow();
+    test_emergency_failed_publish_always_clears_reused_output_token();
     test_ordinary_cannot_occupy_e_or_t_or_forge_motion_owner();
     test_reserved_and_filled_terminal_block_second_motion();
     test_atomic_shortage_rollback_for_normal_slot_and_terminal();

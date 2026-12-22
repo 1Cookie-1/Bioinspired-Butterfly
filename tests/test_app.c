@@ -49,7 +49,12 @@ ErrorCode_e App_Scheduler_Init(void)
     return strcmp(stage,"scheduler")==0 ? ERR_BUSY : ERR_OK;
 }
 ErrorCode_e App_Scheduler_Run(void) { ++sched_run_calls; return run_result; }
+void App_Link_Init(void) {}
 ErrorCode_e App_Link_Poll(void) { ++link_calls; return link_result; }
+ErrorCode_e App_Link_Service(void) { return ERR_OK; }
+void App_Link_NotifyServoFault(ErrorCode_e reason) { (void)reason; }
+bool App_Link_HasCriticalWork(void) { return false; }
+void App_Link_OnTransportAbort(void) {}
 ErrorCode_e Actuator_LatchFault(ErrorCode_e code) { (void)code; ++actuator_latch_calls; return actuator_stop_result; }
 ErrorCode_e Actuator_GetFault(void) { return ERR_OK; }
 

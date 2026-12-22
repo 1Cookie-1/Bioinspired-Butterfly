@@ -31,6 +31,7 @@ void App_Fault_Handler(App_FaultSource_e source, ErrorCode_e reason)
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
     result = BSP_Uart_Abort();
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
+    App_Link_OnTransportAbort();
 }
 
 ErrorCode_e App_GetStopError(void) { return s_stop_error; }
@@ -39,6 +40,19 @@ static ErrorCode_e init_failed(App_FaultSource_e source, ErrorCode_e reason)
 {
     App_Fault_Handler(source, reason);
     return App_State_GetFault().code;
+}
+
+/*
+ * fatal路径已由执行层停两路并锁存。这里有界地给关键FAILED/CANCELED终态
+ * 泵送机会；返回ERR_OK表示尚未完成、下一轮继续，不是清除故障。
+ */
+static ErrorCode_e servo_fault_drain(ErrorCode_e reason)
+{
+    App_Link_NotifyServoFault(reason);
+    if (App_Link_Service() == ERR_OK && App_Link_HasCriticalWork()) {
+        return ERR_OK;
+    }
+    return init_failed(APP_FAULT_SERVO_EXEC, reason);
 }
 
 ErrorCode_e App_Init(void)
@@ -63,6 +77,7 @@ ErrorCode_e App_Init(void)
     if (result != ERR_OK) { return init_failed(APP_FAULT_UART_INIT, result); }
     result = BSP_DebugUart_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_DEBUG_INIT, result); }
+    App_Link_Init();
     result = BSP_Time_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
     result = BSP_Gpio_Init();
@@ -89,7 +104,7 @@ ErrorCode_e App_Loop(void)
     /* 非阻塞推进等待自然更新的启动事务；不在主循环忙等。 */
     (void)ServoControl_Poll();
     if (ServoControl_GetFault() != ERR_OK) {
-        return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
+        return servo_fault_drain(ServoControl_GetFault());
     }
     result = App_Scheduler_Run();
     if (result != ERR_OK) {
@@ -99,12 +114,12 @@ ErrorCode_e App_Loop(void)
     result = App_Link_Poll();
     if (result != ERR_OK) {
         if (ServoControl_GetFault() != ERR_OK) {
-            return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
+            return servo_fault_drain(ServoControl_GetFault());
         }
         return init_failed(APP_FAULT_UART, result);
     }
     if (ServoControl_GetFault() != ERR_OK) {
-        return init_failed(APP_FAULT_SERVO_EXEC, ServoControl_GetFault());
+        return servo_fault_drain(ServoControl_GetFault());
     }
     if (App_State_Get() == APP_STATE_ERROR) {
         return init_failed(App_State_GetFault().source, App_State_GetFault().code);

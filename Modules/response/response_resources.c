@@ -460,12 +460,31 @@ Response_ResourceResult_e ResponseResources_ReleaseOrdinary(
 Response_ResourceResult_e ResponseResources_PublishEmergency(
     const uint8_t *payload, uint16_t length, Response_EmergencyToken_t *token)
 {
+    Response_ResourceResult_e result;
+
+    if (token == NULL) { return RESPONSE_RESULT_INVALID_PARAM; }
+    memset(token, 0, sizeof(*token));
+    if (!payload_valid(payload, length)) {
+        return RESPONSE_RESULT_INVALID_PARAM;
+    }
+    result = ResponseResources_ReserveEmergency(token);
+    if (result != RESPONSE_RESULT_OK) { return result; }
+    result = ResponseResources_PublishEmergencyPayload(token, payload, length);
+    if (result != RESPONSE_RESULT_OK) {
+        (void)ResponseResources_ReleaseEmergency(token);
+        memset(token, 0, sizeof(*token));
+    }
+    return result;
+}
+
+Response_ResourceResult_e ResponseResources_ReserveEmergency(
+    Response_EmergencyToken_t *token)
+{
     uint16_t id;
     uint32_t generation;
 
-    if (token == NULL || !payload_valid(payload, length)) {
-        return RESPONSE_RESULT_INVALID_PARAM;
-    }
+    if (token == NULL) { return RESPONSE_RESULT_INVALID_PARAM; }
+    memset(token, 0, sizeof(*token));
     if (s_emergency.state != RESPONSE_EMERGENCY_FREE) {
         ++s_stats.emergency_overflows;
         return RESPONSE_RESULT_OVERFLOW;
@@ -474,13 +493,27 @@ Response_ResourceResult_e ResponseResources_PublishEmergency(
 
     generation = next_generation();
     memset(&s_emergency, 0, sizeof(s_emergency));
-    memcpy(s_emergency.payload, payload, length);
-    s_emergency.length = length;
     s_emergency.generation = generation;
     s_emergency.txn_id = id;
-    s_emergency.state = RESPONSE_EMERGENCY_READY;
+    s_emergency.state = RESPONSE_EMERGENCY_RESERVED;
     token->generation = generation;
     token->txn_id = id;
+    return RESPONSE_RESULT_OK;
+}
+
+Response_ResourceResult_e ResponseResources_PublishEmergencyPayload(
+    const Response_EmergencyToken_t *token, const uint8_t *payload, uint16_t length)
+{
+    if (token == NULL || !payload_valid(payload, length)) {
+        return RESPONSE_RESULT_INVALID_PARAM;
+    }
+    if (!emergency_identity_matches(token)) { return RESPONSE_RESULT_INVALID_TOKEN; }
+    if (s_emergency.state != RESPONSE_EMERGENCY_RESERVED) {
+        return RESPONSE_RESULT_INVALID_STATE;
+    }
+    memcpy(s_emergency.payload, payload, length);
+    s_emergency.length = length;
+    s_emergency.state = RESPONSE_EMERGENCY_READY;
     ++s_stats.emergency_results_stored;
     return RESPONSE_RESULT_OK;
 }

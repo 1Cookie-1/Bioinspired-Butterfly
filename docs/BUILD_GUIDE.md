@@ -59,12 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 22148 B (33.80%) | 12 B | 820 B | 1536 B | 2368 B (11.56%) |
-| Release | 11548 B (17.62%) | 12 B | 816 B | 1540 B | 2368 B (11.56%) |
+| Debug | 31972 B (48.79%) | 12 B | 1256 B | 1540 B | 2808 B (13.71%) |
+| Release | 17412 B (26.57%) | 12 B | 1248 B | 1540 B | 2800 B (13.67%) |
 
 上表为专用舵机指令执行层接入后的最终 Debug/Release 全量重新编译实测值（GCC 16.2.0）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。未改变链接脚本、Heap/Stack 配置或 TIM3 硬件参数。
 
-PC 测试：**22 个可执行目标、49 个 CTest 场景、270667 项断言全部通过（Debug 与 Release 各实测一次）**。阶段2新增 `test_response_resources` 264845 项，覆盖普通槽3/E1/T1硬隔离、固定32字节载荷边界、E连续溢出统计、原子预约回滚、终态唯一/不可覆盖、BSP结果所有权、Token重放与旧代拒绝、16位ID从1..65535回绕及跳过仍存活ID；阶段1 `test_bsp_uart_frame`432、`test_bsp_uart_frame_wrap`46及其余全部旧回归继续通过。资源管理器已编入固件构建对象，但尚无生产调用者，链接器裁剪后Debug/Release占用与阶段1相同：Debug FLASH22148 B/RAM2368 B，Release FLASH11548 B/RAM2368 B。仅主机Fake验证，不是实物/蓝牙/手机送达确认。
+PC 测试：**22 个可执行目标、49 个 CTest 场景、270141 项断言全部通过（Debug 与 Release 各实测一次）**。阶段3 `test_servo_command_integration` 1166 项覆盖真实App_Link→Parser→ServoControl→ResponseResources→BSP UART整帧/Ticket的主机集成，含同步/异步/双通道B/唯一终态、S取消顺序和E溢出、NO_SPACE重试、START_FAILED/Abort所有权、资源满载不执行动作与RX拥塞；默认禁用 `test_app_protocol`160项验证PONG/语法错误/REJECTED/STOPPED词表，`test_response_resources`264942项含紧急失败输出Token清零回归。阶段1 UART、Servo/PWM/Parser及其他旧回归全部通过。固件现在真实链接资源管理器（Debug FLASH31972 B/RAM2808 B，Release FLASH17412 B/RAM2800 B）。仅主机Fake验证，不是实物、蓝牙空口或手机接收确认；未实现300ms硬实时保证。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

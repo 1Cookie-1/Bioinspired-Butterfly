@@ -98,6 +98,7 @@ add_test(NAME test_servo_pending_stop COMMAND test_servo_pending_stop)
 add_executable(test_servo_command_integration test_servo_command_integration.c
     fakes/uart_hal_fake.c fakes/pwm_hal_fake.c
     ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_servo_command_integration BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
@@ -119,6 +120,7 @@ add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
 
 add_executable(test_app_link test_app_link.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
@@ -126,6 +128,7 @@ add_test(NAME test_app_link COMMAND test_app_link)
 
 add_executable(test_uart_debug test_uart_debug.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
@@ -154,6 +157,7 @@ add_test(NAME test_response_resources COMMAND test_response_resources)
 
 add_executable(test_app_protocol test_app_protocol.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_app_protocol BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)

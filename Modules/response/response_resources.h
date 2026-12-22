@@ -42,7 +42,8 @@ typedef enum {
 typedef enum {
     RESPONSE_EMERGENCY_FREE = 0,
     RESPONSE_EMERGENCY_READY,
-    RESPONSE_EMERGENCY_BSP_OWNED
+    RESPONSE_EMERGENCY_BSP_OWNED,
+    RESPONSE_EMERGENCY_RESERVED
 } Response_EmergencyState_e;
 
 /** 管理器终态槽T状态：FREE → RESERVED → FILLED → BSP_OWNED → FREE。 */
@@ -200,6 +201,18 @@ Response_ResourceResult_e ResponseResources_ReleaseOrdinary(
  */
 Response_ResourceResult_e ResponseResources_PublishEmergency(
     const uint8_t *payload, uint16_t length, Response_EmergencyToken_t *token);
+
+/**
+ * @brief 为本次紧急停止预约E并分配ID，E FREE→RESERVED；输出Token先清零。
+ *        调用者取得txn_id后生成固定词表载荷，再调用PublishEmergencyPayload。
+ *        E已占用返回OVERFLOW；不修改E原状态/载荷/generation。
+ */
+Response_ResourceResult_e ResponseResources_ReserveEmergency(
+    Response_EmergencyToken_t *token);
+
+/** @brief 填写并提交已预约的紧急结果：token RESERVED匹配、E RESERVED→READY。 */
+Response_ResourceResult_e ResponseResources_PublishEmergencyPayload(
+    const Response_EmergencyToken_t *token, const uint8_t *payload, uint16_t length);
 
 /** @brief 记录E整帧结果；ACCEPTED/START_FAILED使READY→BSP_OWNED。 */
 Response_ResourceResult_e ResponseResources_OnEmergencyBspOutcome(

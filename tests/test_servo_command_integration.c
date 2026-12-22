@@ -3,8 +3,10 @@
 #include "bsp_uart.h"
 #include "servo_control.h"
 #include "servo_safety_config.h"
+#include "response_resources.h"
 #include "stm32f1xx_hal.h"
 #include "usart.h"
+#include <stdio.h>
 #include <string.h>
 
 _Static_assert(SERVO_SAFETY_RANGE_ENABLED == 1U,
@@ -12,6 +14,24 @@ _Static_assert(SERVO_SAFETY_RANGE_ENABLED == 1U,
 _Static_assert(SERVO_SAFETY_MIN_PULSE_US == 1200U
                && SERVO_SAFETY_MAX_PULSE_US == 1800U,
                "Integration fixture uses only the artificial 1200..1800 test range.");
+
+static uint16_t next_id;
+
+static void fresh_all(void)
+{
+    TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
+    fake_uart2_reset_capture();
+    fake_uart1_reset_capture();
+    fake_pwm_reset();
+    fake_pwm_make_ready();
+    TEST_ASSERT_EQ_INT(ServoControl_Init(), ERR_OK);
+    fake_pwm_clear_calls();
+    TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_OK);
+    App_Link_Init();
+    next_id = 1U;
+    fake_uart2_reset_capture();
+    fake_uart1_reset_capture();
+}
 
 static void deliver(const char *text)
 {
@@ -21,157 +41,583 @@ static void deliver(const char *text)
     }
 }
 
-static void expect_response(const char *expected)
+static void expect_tx(const char *expected)
 {
     size_t length = strlen(expected);
-
+    size_t already = fake_usart2_tx_captured_count;
     TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls > 0, 1);
-    for (size_t i = 0U; i < length; ++i) {
-        TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, i);
+    TEST_ASSERT(already <= length);
+    TEST_ASSERT(memcmp(fake_usart2_tx_captured, expected, already) == 0);
+    while (fake_usart2_tx_captured_count < length) {
+        TEST_ASSERT_EQ_INT(huart2.gState, FAKE_UART_STATE_BUSY_TX);
         BSP_Uart_IrqHandler();
-        TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, i + 1U);
-        TEST_ASSERT_EQ_INT(fake_usart2_tx_captured[i], (uint8_t)expected[i]);
-        BSP_Uart_TxPoll();
+        if (fake_usart2_tx_captured_count < length) { BSP_Uart_TxPoll(); }
     }
+    TEST_ASSERT_EQ_INT(huart2.gState, FAKE_UART_STATE_READY);
     TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, length);
+    TEST_ASSERT(memcmp(fake_usart2_tx_captured, expected, length) == 0);
     TEST_ASSERT_EQ_INT(BSP_Uart_GetError(), ERR_OK);
 }
 
-static void fresh_command_capture(void)
+static void test_release_all_tickets(void)
 {
-    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK); /* 排空可能剩余的 UART/待启动事务 */
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
     fake_uart2_reset_capture();
-    fake_uart1_reset_capture();
-    fake_pwm_clear_calls();
 }
 
-int main(void)
+static void assert_resources_free(void)
+{
+    for (uint8_t i = 0U; i < RESPONSE_RESOURCE_NORMAL_SLOTS; ++i) {
+        Response_NormalSnapshot_t normal;
+        TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(i, &normal), RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(normal.state, RESPONSE_SLOT_FREE);
+        TEST_ASSERT_EQ_INT(normal.length, 0U);
+    }
+    {
+        Response_TerminalSnapshot_t terminal;
+        Response_EmergencySnapshot_t emergency;
+        TEST_ASSERT_EQ_INT(ResponseResources_GetTerminalSnapshot(&terminal), RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(terminal.state, RESPONSE_TERMINAL_FREE);
+        TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&emergency), RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(emergency.state, RESPONSE_EMERGENCY_FREE);
+    }
+}
+
+static void test_ping_and_syntax_errors(void)
+{
+    App_Link_Stats_t stats;
+
+    fresh_all();
+    deliver("P\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PONG\r\n");
+    test_release_all_tickets();
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
+    deliver("X\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("ERR,COMMAND\r\n");
+    test_release_all_tickets();
+    deliver("L\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("ERR,PARAM\r\n");
+    test_release_all_tickets();
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.servo_execute_calls, 0U);
+    TEST_ASSERT_EQ_INT(stats.stop_all_calls, 0U);
+    TEST_ASSERT_EQ_INT(next_id, 1U);
+}
+
+static void test_sync_results_and_running_target_update(void)
 {
     Servo_Control_Status_t left;
     Servo_Control_Status_t right;
+    char expected[64];
 
-    fake_uart_reset();
-    fake_pwm_reset();
-    fake_pwm_make_ready();
-    TEST_ASSERT_EQ_INT(ServoControl_Init(), ERR_OK);
-    TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_OK);
-    TEST_ASSERT_EQ_INT(BSP_DebugUart_Init(), ERR_OK);
-    fake_pwm_clear_calls();
-
-    /* P 只经通信响应路径，绝不因执行层改变 PWM。 */
-    fresh_command_capture();
-    deliver("P\r\n");
+    fresh_all();
+    snprintf(expected, sizeof(expected), "REJECTED,%u,OUT_OF_RANGE\r\n", next_id);
+    deliver("L1199\n");
     TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("PONG\r\n");
+    expect_tx(expected);
+    test_release_all_tickets();
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
-    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CCER, 0U);
+    {
+        Response_ResourceStats_t stats;
+        TEST_ASSERT_EQ_INT(ResponseResources_GetStats(&stats), RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(stats.motion_reservations, 1U);
+    }
+    TEST_ASSERT_EQ_INT(next_id++, 1U);
 
-    /* L：手机字节经 parser → App_Link → 执行层 → Servo → BSP 仅启动左路。 */
-    fresh_command_capture();
+    snprintf(expected, sizeof(expected), "STARTED,%u\r\n", next_id);
     deliver("L1500\n");
     TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("OK,PARSED\r\n");
-    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+    expect_tx(expected);
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 1U);
+    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_LEFT, &left), ERR_OK);
+    TEST_ASSERT_EQ_INT(left.state, SERVO_CONTROL_RUNNING);
+    TEST_ASSERT_EQ_INT(left.target_us, 1500U);
+    TEST_ASSERT_EQ_INT(next_id++, 2U);
+
+    snprintf(expected, sizeof(expected), "ACCEPTED,%u\r\n", next_id);
+    deliver("L1600\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx(expected);
+    test_release_all_tickets();
     TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_LEFT, &left), ERR_OK);
     TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
     TEST_ASSERT_EQ_INT(left.state, SERVO_CONTROL_RUNNING);
     TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_OFF);
-    TEST_ASSERT_EQ_INT(left.target_us, 1500U);
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
-    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 1U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 0U);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
-
-    /*
-     * R：左路运行，右路先预设并进入非阻塞 START_PENDING；自然更新后
-     * 主循环的 ServoControl_Poll 才使能右路，左路参数保持。
-     */
-    fresh_command_capture();
-    deliver("R1300\r\n");
-    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("OK,PARSED\r\n");
-    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
-    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
-    TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_START_PENDING);
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 1300U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 0U);
+    TEST_ASSERT_EQ_INT(left.target_us, 1600U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1600U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
     fake_pwm_natural_update();
-    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1600U);
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(next_id++, 3U);
+
+    fresh_all();
+    snprintf(expected, sizeof(expected), "STARTED,%u\r\n", next_id);
+    deliver("B1200\n");
     TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
-    TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_RUNNING);
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
-    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 2U);
-    TEST_ASSERT_EQ_INT(fake_pwm_start_active[1], 1300U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 1300U);
+    expect_tx(expected);
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 2);
+    TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 3U);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
                        TIM_CCER_CC1E | TIM_CCER_CC2E);
-
-    /* B：两路都运行只写两路预装载，自然更新后同时变为 1750；不重复启动。 */
-    fresh_command_capture();
-    deliver("B1750\r\n");
+    snprintf(expected, sizeof(expected), "ACCEPTED,%u\r\n", (unsigned)(next_id + 1U));
+    deliver("B1800\n");
     TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("OK,PARSED\r\n");
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
-    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1750U);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 1750U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1500U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 1300U);
-    fake_pwm_natural_update();
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1750U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 1750U);
+    expect_tx(expected);
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 2);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1800U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 1800U);
+    assert_resources_free();
+}
 
-    /* S：经专用执行层 → Servo_Stop 实际停止 CH1/CH2，不是回中。 */
-    fresh_command_capture();
-    deliver("S\n");
-    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("OK,PARSED\r\n");
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
-    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
-    TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 3U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
-    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_LEFT, &left), ERR_OK);
-    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
-    TEST_ASSERT_EQ_INT(left.state, SERVO_CONTROL_OFF);
-    TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_OFF);
-    TEST_ASSERT_EQ_INT(left.target_valid, 0);
-    TEST_ASSERT_EQ_INT(right.target_valid, 0);
-    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+static void test_async_pending_to_single_started_terminal(void)
+{
+    Servo_Control_Status_t right;
+    char pending[64];
+    char started[64];
 
-    /* 合法语法但越界：仍回复语法已解析，但执行层不写/不启动 PWM。 */
-    fresh_command_capture();
-    deliver("L1199\n");
-    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
-    expect_response("OK,PARSED\r\n");
-    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
-    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
-    TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
-
-    /* 硬件启动失败：不向手机回复成功文本；管理故障交给 App 故障边界。 */
-    fresh_command_capture();
-    fake_pwm_fail_start = 0;
+    fresh_all();
     deliver("L1500\n");
-    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    snprintf(pending, sizeof(pending), "PENDING,%u\r\n", next_id);
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx(pending);
+    {
+        int starts_before_service = fake_usart2_tx_start_calls;
+        TEST_ASSERT(starts_before_service > 0);
+        TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+        TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, starts_before_service);
+    }
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 2U);
+    fake_uart2_reset_capture();
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    snprintf(started, sizeof(started), "STARTED,%u\r\n", next_id);
+    expect_tx(started);
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
+    TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_RUNNING);
+    TEST_ASSERT_EQ_INT(right.target_us, 1300U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 2);
     TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0);
     TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 0U);
+    assert_resources_free();
+}
+
+static void test_async_failure_single_failed_and_fault_drain(void)
+{
+    char pending[64];
+    char failed[64];
+    Response_ResourceStats_t stats;
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    snprintf(pending, sizeof(pending), "PENDING,%u\r\n", next_id);
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx(pending);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    fake_uart2_reset_capture();
+    fake_pwm_block_updates = true;
+    fake_pwm_advance_ms(39U);
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_BUSY);
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_TIMEOUT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_TIMEOUT);
+    App_Link_NotifyServoFault(ERR_TIMEOUT);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    snprintf(failed, sizeof(failed), "FAILED,%u,TIMEOUT\r\n", next_id);
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 1);
+    TEST_ASSERT(fake_usart2_tx_start_calls > 0); /* 故障报告已排入，不依赖后续终态发现 */
+    expect_tx(failed);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0);
+    assert_resources_free();
+    /* 只发过一个PENDING和一个FAILED；重复Service不会再产生终态或重交。 */
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, strlen(failed));
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, strlen(failed));
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetStats(&stats), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(stats.motion_reservations, 2U);
+}
+
+static void test_stop_cancels_pending_in_order_then_no_old_terminal(void)
+{
+    char canceled[64];
+    char stopped[64];
+    char combined[160];
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PENDING,2\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    fake_uart2_reset_capture();
+    deliver("S\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(canceled, sizeof(canceled), "CANCELED,%u\r\n", next_id++);
+    snprintf(stopped, sizeof(stopped), "STOPPED,%u\r\n", next_id++);
+    snprintf(combined, sizeof(combined), "%s%s", canceled, stopped);
+    expect_tx(combined);
+    test_release_all_tickets();
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_ever_start_mask & 2U, 0U);
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PONG\r\n");
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0);
+}
+
+static void test_poll_completion_before_stop_emits_started_then_stopped(void)
+{
+    char expected[128];
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    deliver("R1300\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PENDING,2\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    fake_uart2_reset_capture();
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    deliver("S\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(expected, sizeof(expected), "STARTED,%u\r\nSTOPPED,%u\r\n",
+             next_id, (unsigned)(next_id + 1U));
+    expect_tx(expected);
+    test_release_all_tickets();
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(strstr(expected, "CANCELED") == NULL, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 2);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
+}
+
+static void test_b_mid_failure_only_one_failed(void)
+{
+    char expected[64];
+
+    fresh_all();
+    fake_pwm_fail_start = 1; /* first channel enabled then second HAL start fails */
+    deliver("B1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(expected, sizeof(expected), "FAILED,%u,HW_FAULT\r\n", next_id);
+    expect_tx(expected);
+    test_release_all_tickets();
+    assert_resources_free();
     TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
-    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_LEFT, &left), ERR_OK);
-    TEST_ASSERT_EQ_INT(left.state, SERVO_CONTROL_OFF);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0); /* release helper reset counters */
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 0U);
     fake_pwm_fail_start = -1;
-    TEST_ASSERT_EQ_INT(ServoControl_Init(), ERR_OK);
+}
+
+static void test_b_mixed_pending_generates_one_started_terminal(void)
+{
+    Servo_Control_Status_t left;
+    Servo_Control_Status_t right;
+
+    fresh_all();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STARTED,1\r\n");
+    test_release_all_tickets();
+    next_id = 2U;
+    deliver("B1700\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PENDING,2\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 2U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1700U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 1700U);
+    fake_uart2_reset_capture();
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    expect_tx("STARTED,2\r\n");
+    test_release_all_tickets();
+    assert_resources_free();
+    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_LEFT, &left), ERR_OK);
+    TEST_ASSERT_EQ_INT(ServoControl_GetChannelStatus(SERVO_ID_RIGHT, &right), ERR_OK);
+    TEST_ASSERT_EQ_INT(left.state, SERVO_CONTROL_RUNNING);
+    TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_RUNNING);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1700U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 1700U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 2);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 0);
+}
+
+static void test_ping_congestion_keeps_consuming_rx_bounded(void)
+{
+    App_Link_Stats_t stats;
+    uint32_t base;
+
+    fresh_all();
+    for (unsigned i = 0U; i < 3U; ++i) {
+        deliver("P\n");
+        TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    }
+    for (unsigned i = 0U; i < 10U; ++i) { deliver("P\n"); }
+    base = App_Link_GetRxCount();
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_GetRxCount(), base + 20U);
+    TEST_ASSERT_EQ_INT(BSP_Uart_GetError(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&stats), ERR_OK);
+    TEST_ASSERT(stats.ordinary_dropped_no_resource > 0U);
+    /* 接收未被暂停：再输入一条动作仍能读取，资源满时只丢回复、不调用执行层。 */
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_GetRxCount(), base + 26U);
+    TEST_ASSERT_EQ_INT(stats.servo_execute_calls, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+}
+
+static void test_all_ordinary_slots_full_drops_without_execution_and_recovers(void)
+{
+    App_Link_Stats_t stats;
+    char expected[64];
+
+    fresh_all();
+    for (unsigned i = 0U; i < 3U; ++i) {
+        deliver("P\n");
+        TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    }
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 2U); /* RX中断也推进了已入环字节 */
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 3);
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.motion_dropped_no_resource, 1U);
+    TEST_ASSERT_EQ_INT(stats.servo_execute_calls, 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
     TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+    TEST_ASSERT(fake_usart2_tx_captured_count >= 2U);
+    for (unsigned i = 0U; i < 3U; ++i) {
+        Response_NormalSnapshot_t snapshot;
+        TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot((uint8_t)i, &snapshot),
+                           RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+        TEST_ASSERT_EQ_INT(snapshot.txn_id, 0U);
+    }
+    expect_tx("PONG\r\nPONG\r\nPONG\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    assert_resources_free();
+    fake_uart2_reset_capture();
+    deliver("L1500\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(expected, sizeof(expected), "STARTED,%u\r\n", next_id++);
+    expect_tx(expected);
+    test_release_all_tickets();
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+}
+
+static void test_s_runs_with_ordinary_slots_full_and_e_overflow_keeps_old(void)
+{
+    Response_EmergencySnapshot_t before;
+    Response_ResourceStats_t stats;
+    App_Link_Stats_t app_stats;
+    char stopped[64];
+
+    fresh_all();
+    for (unsigned i = 0U; i < 3U; ++i) {
+        deliver("P\n");
+        TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    }
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&app_stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(app_stats.ordinary_dropped_no_resource, 0U);
+    deliver("S\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(stopped, sizeof(stopped), "STOPPED,%u\r\n", next_id);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&app_stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(app_stats.stop_all_calls, 1U);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&before), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(before.state, RESPONSE_EMERGENCY_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(before.txn_id, next_id);
+
+    /* E仍由第一条S结果占用：第二条S必须再次停两路，只计overflow不改旧内容。 */
+    deliver("S\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_stops, 4);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetStats(&stats), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(stats.emergency_overflows, 1U);
+    TEST_ASSERT_EQ_INT(stats.emergency_results_stored, 1U);
+    {
+        Response_EmergencySnapshot_t after;
+        TEST_ASSERT_EQ_INT(ResponseResources_GetEmergencySnapshot(&after), RESPONSE_RESULT_OK);
+        TEST_ASSERT_EQ_INT(after.generation, before.generation);
+        TEST_ASSERT_EQ_INT(after.txn_id, before.txn_id);
+        TEST_ASSERT_EQ_INT(after.length, before.length);
+        TEST_ASSERT(memcmp(after.payload, before.payload, before.length) == 0);
+    }
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&app_stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(app_stats.stop_all_calls, 2U);
+    expect_tx("PONG\r\nPONG\r\nPONG\r\nSTOPPED,1\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    assert_resources_free();
+    (void)stopped;
+}
+
+static void test_uart_no_space_retries_same_frame_without_duplication(void)
+{
+    Response_NormalSnapshot_t snapshot;
+    fresh_all();
+    TEST_ASSERT_EQ_INT(BSP_Uart_WriteByte((uint8_t)'A'), ERR_OK);
+    for (unsigned i = 0U; i < BSP_UART_TX_CAPACITY; ++i) {
+        TEST_ASSERT_EQ_INT(BSP_Uart_WriteByte((uint8_t)(i + 1U)), ERR_OK);
+    }
+    TEST_ASSERT_EQ_INT(BSP_Uart_GetTxFree(BSP_UART_INSTANCE_USART2), 0U);
+    fake_uart1_reset_capture();
+    fake_uart2_reset_capture();
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 1); /* Service started next queued filler */
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 1U); /* RX IRQ also completed old active */
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    TEST_ASSERT_EQ_INT(snapshot.length, 6U);
+    TEST_ASSERT(memcmp(snapshot.payload, "PONG\r\n", 6U) == 0);
+    /* 保持同一READY帧，只泵现有UART；每次释放一个字节但空间尚不足。 */
+    BSP_Uart_IrqHandler();
+    BSP_Uart_TxPoll();
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_READY);
+    while (BSP_Uart_GetTxFree(BSP_UART_INSTANCE_USART2) < 6U) {
+        BSP_Uart_IrqHandler();
+        BSP_Uart_TxPoll();
+    }
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+    while (huart2.gState == FAKE_UART_STATE_BUSY_TX || BSP_Uart_GetTxFree(BSP_UART_INSTANCE_USART2) < 128U) {
+        if (huart2.gState == FAKE_UART_STATE_BUSY_TX) { BSP_Uart_IrqHandler(); }
+        BSP_Uart_TxPoll();
+    }
+    TEST_ASSERT(fake_usart2_tx_captured_count >= 135U);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 135U);
+    TEST_ASSERT(memcmp(&fake_usart2_tx_captured[129], "PONG\r\n", 6U) == 0);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    assert_resources_free();
+}
+
+static void test_start_failed_is_terminal_not_retry_and_abort_releases(void)
+{
+    Response_NormalSnapshot_t snapshot;
+    App_Link_Stats_t stats;
+
+    fresh_all();
+    fake_usart2_force_error_remaining = 1;
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_captured_count, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Uart_GetError(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(snapshot.length, 6U);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_usart2_tx_start_calls, 1); /* no resubmit of committed frame */
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
+    App_Link_OnTransportAbort();
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_HW_FAULT); /* BSP保留错误供诊断，不能伪报可发 */
+    TEST_ASSERT_EQ_INT(App_Link_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.ordinary_dropped_no_resource, 0U);
+}
+
+static void test_abort_invalidates_tickets_before_release(void)
+{
+    Response_NormalSnapshot_t snapshot;
+
+    fresh_all();
+    deliver("P\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED);
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_BSP_OWNED); /* PENDING Ticket不提前释放 */
+    TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_HasCriticalWork(), 0); /* 普通PONG不是关键事务 */
+    TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK); /* 旧Ticket INVALID只释放它自己的槽 */
+    TEST_ASSERT_EQ_INT(ResponseResources_GetNormalSnapshot(0U, &snapshot), RESPONSE_RESULT_OK);
+    TEST_ASSERT_EQ_INT(snapshot.state, RESPONSE_SLOT_FREE);
+}
+
+int main(void)
+{
+    fake_uart_reset();
+    fake_pwm_reset();
+    fake_pwm_make_ready();
+    TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_DebugUart_Init(), ERR_OK);
+
+    test_ping_and_syntax_errors();
+    test_sync_results_and_running_target_update();
+    test_async_pending_to_single_started_terminal();
+    test_async_failure_single_failed_and_fault_drain();
+    test_stop_cancels_pending_in_order_then_no_old_terminal();
+    test_poll_completion_before_stop_emits_started_then_stopped();
+    test_b_mid_failure_only_one_failed();
+    test_b_mixed_pending_generates_one_started_terminal();
+    test_ping_congestion_keeps_consuming_rx_bounded();
+    test_all_ordinary_slots_full_drops_without_execution_and_recovers();
+    test_s_runs_with_ordinary_slots_full_and_e_overflow_keeps_old();
+    test_uart_no_space_retries_same_frame_without_duplication();
+    test_start_failed_is_terminal_not_retry_and_abort_releases();
+    test_abort_invalidates_tickets_before_release();
     TEST_SUMMARY();
 }
