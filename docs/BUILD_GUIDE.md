@@ -59,12 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 22112 B (33.74%) | 12 B | 812 B | 1536 B | 2360 B (11.52%) |
-| Release | 11532 B (17.60%) | 12 B | 808 B | 1540 B | 2360 B (11.52%) |
+| Debug | 22148 B (33.80%) | 12 B | 820 B | 1536 B | 2368 B (11.56%) |
+| Release | 11548 B (17.62%) | 12 B | 816 B | 1540 B | 2368 B (11.56%) |
 
 上表为专用舵机指令执行层接入后的最终 Debug/Release 全量重新编译实测值（GCC 16.2.0）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。未改变链接脚本、Heap/Stack 配置或 TIM3 硬件参数。
 
-PC 测试：**19 个可执行目标、46 个 CTest 场景、5344 项断言全部通过**。新增 `test_servo_pending_stop` 334 项复现并验证单路 Stop 局部取消、待启动掩码、停止最后活动后安全续启、StopAll/HandleFault 全清、停止失败 fail-closed、运行/停止定时器超时边界及同步 StartChannel 回归。`test_servo_control_disabled` 33 项（生产默认不动作）、`test_servo_control_enabled` 240 项（仅测试夹具 1200–1800 µs）、`test_servo_command_integration` 285 项；`test_servo`316、`test_bsp_pwm`305、`test_app_protocol`1664、`test_uart_debug`414、`test_bsp_uart`250、`test_app_link`36、`test_uart_echo`286 及其他回归全部通过。新增回归在修复前的实际结果为 309 断言、28 失败；修复后扩展至334断言全通过。测试夹具范围不是实物安全认证；没有运行真实舵机。
+PC 测试：**21 个可执行目标、48 个 CTest 场景、5822 项断言全部通过**。阶段1新增 `test_bsp_uart_frame` 432 项与编译期计数初值夹具 `test_bsp_uart_frame_wrap` 46 项，验证整帧原子性、NO_SPACE不变、USART1/2隔离、Ticket完成/失败、Abort/reinit代次失效、HAL_BUSY/错误/提前ISR完成及completed回绕；旧 `test_servo_pending_stop`334、`test_servo_control_disabled`33、`test_servo_control_enabled`240、`test_servo_command_integration`285、`test_servo`316、`test_bsp_pwm`305、`test_app_protocol`1664、`test_uart_debug`414、`test_bsp_uart`250、`test_app_link`36、`test_uart_echo`286 及其他回归全部通过。仅主机Fake验证，不是实物/蓝牙送达确认。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

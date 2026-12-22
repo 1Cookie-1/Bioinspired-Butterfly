@@ -56,7 +56,7 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 
 - 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC 端 19 个可执行目标，新增默认禁用/测试夹具启用执行层、协议集成与单路 Stop pending 局部取消回归；覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、停止最后活动后安全续启、StopAll/HandleFault全清、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM 回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
+- PC 端 21 个可执行目标，包含默认禁用/测试夹具启用执行层、协议集成、单路 Stop pending 局部取消，以及阶段1整帧UART提交/TX Ticket/generation/回绕回归；覆盖左右独立、双路批量、预设后启动、BUSY/超时/启停失败、停止最后活动后安全续启、StopAll/HandleFault全清、故障状态、安全范围默认拒绝和原有 UART/Servo/PWM 回归。仍全部使用主机替身；无真实 HAL、蓝牙、舵机动作或实物安全结论。
 
 ## 当前文件清单
 
@@ -85,7 +85,7 @@ Modules/
 tests/
   CMakeLists.txt  run_tests.ps1
   test_framework.h  test_error_code.c  test_app_state.c  test_actuator.c  test_common_time.c
-  test_app.c  test_app_scheduler.c  test_app_link.c  test_bsp_pwm.c  test_bsp_uart.c  test_uart_debug.c  test_uart_echo.c  test_command_parser.c  test_app_protocol.c  test_servo.c  test_servo_control.c  test_servo_command_integration.c  test_common_and_app.c
+  test_app.c  test_app_scheduler.c  test_app_link.c  test_bsp_pwm.c  test_bsp_uart.c  test_bsp_uart_frame.c  test_uart_debug.c  test_uart_echo.c  test_command_parser.c  test_app_protocol.c  test_servo.c  test_servo_control.c  test_servo_command_integration.c  test_common_and_app.c
   fakes/stm32f1xx_hal.h  fakes/pwm_hal_fake.c  fakes/uart_hal_fake.c  fakes/tim.h  fakes/usart.h
 docs/
   ARCHITECTURE.md  MODULES.md  HARDWARE_TODO.md  BUILD_GUIDE.md

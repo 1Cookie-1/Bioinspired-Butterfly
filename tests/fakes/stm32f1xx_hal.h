@@ -119,6 +119,11 @@ void HAL_NVIC_EnableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn);
 
+/* Host stand-ins for the Cortex-M interrupt-mask intrinsics used by short critical sections. */
+static inline uint32_t __get_PRIMASK(void) { return 0U; }
+static inline void __disable_irq(void) {}
+static inline void __set_PRIMASK(uint32_t primask) { (void)primask; }
+
 extern int fake_uart_mx_init_calls;
 extern int fake_uart_hal_init_calls;
 extern int fake_uart_deinit_calls;
@@ -150,6 +155,7 @@ extern int fake_usart1_tx_irq_calls;
 extern int fake_usart1_tx_complete_calls;
 extern int fake_usart1_tx_busy_calls;
 extern int fake_usart1_force_busy_remaining;
+extern int fake_usart1_complete_during_start_remaining;
 extern int fake_usart1_nvic_enable_calls;
 extern int fake_usart1_nvic_disable_calls;
 extern int fake_usart1_nvic_clear_calls;
@@ -168,6 +174,7 @@ extern int fake_usart2_tx_irq_calls;
 extern int fake_usart2_tx_complete_calls;
 extern int fake_usart2_tx_busy_calls;
 extern int fake_usart2_force_busy_remaining;
+extern int fake_usart2_complete_during_start_remaining;
 extern int fake_usart2_force_error_remaining;
 extern int fake_uart_abort_tx_calls;
 extern uint8_t fake_usart2_tx_captured[FAKE_UART2_TX_CAPTURE_CAPACITY];

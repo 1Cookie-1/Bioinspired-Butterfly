@@ -14,6 +14,10 @@
 #define BSP_DEBUG_UART_IRQ_PREEMPT_PRIORITY 2U
 #define BSP_DEBUG_UART_IRQ_SUB_PRIORITY     0U
 
+#ifndef BSP_UART_TX_INITIAL_COMPLETED
+#define BSP_UART_TX_INITIAL_COMPLETED 0U
+#endif
+
 /*
  * 两个 UART 各用一个单字节 HAL IT 引擎。发送环只由主循环访问；ISR 只通过
  * busy/completed/error 与主循环交接。active_byte 的地址交给 HAL，必须保持静态
@@ -33,6 +37,7 @@ typedef struct {
     volatile ErrorCode_e error;
     volatile uint32_t completed;
     uint32_t dropped;
+    uint32_t generation;
 } Bsp_UartTx_t;
 
 static uint8_t s_rx_byte;
@@ -47,6 +52,13 @@ static uint8_t s_debug_tx_buffer[BSP_DEBUG_UART_TX_CAPACITY];
 static Bsp_UartTx_t s_uart_tx;
 static Bsp_UartTx_t s_debug_tx;
 
+typedef enum {
+    TX_START_IDLE = 0,
+    TX_START_STARTED,
+    TX_START_BUSY,
+    TX_START_FAILED
+} Bsp_UartTxStart_e;
+
 static bool rx_valid(void)
 {
     return s_initialized && s_error == ERR_OK;
@@ -55,6 +67,8 @@ static bool rx_valid(void)
 static void tx_reset(Bsp_UartTx_t *tx, uint8_t *buffer, uint16_t capacity,
                      UART_HandleTypeDef *huart, IRQn_Type irq)
 {
+    uint32_t generation = tx->generation + 1U;
+
     tx->buffer = buffer;
     tx->capacity = capacity;
     tx->head = 0U;
@@ -66,8 +80,9 @@ static void tx_reset(Bsp_UartTx_t *tx, uint8_t *buffer, uint16_t capacity,
     tx->initialized = false;
     tx->busy = false;
     tx->error = ERR_OK;
-    tx->completed = 0U;
+    tx->completed = BSP_UART_TX_INITIAL_COMPLETED;
     tx->dropped = 0U;
+    tx->generation = generation;
 }
 
 static void tx_latch_error(Bsp_UartTx_t *tx, ErrorCode_e error)
@@ -76,13 +91,13 @@ static void tx_latch_error(Bsp_UartTx_t *tx, ErrorCode_e error)
     HAL_NVIC_DisableIRQ(tx->irq);
 }
 
-static void tx_start_next(Bsp_UartTx_t *tx)
+static Bsp_UartTxStart_e tx_start_next(Bsp_UartTx_t *tx)
 {
     HAL_StatusTypeDef status;
     uint16_t next;
 
     if (!tx->initialized || tx->error != ERR_OK || tx->busy || tx->count == 0U) {
-        return;
+        return TX_START_IDLE;
     }
 
     tx->active_byte = tx->buffer[tx->tail];
@@ -97,14 +112,16 @@ static void tx_start_next(Bsp_UartTx_t *tx)
         if (next == tx->capacity) { next = 0U; }
         tx->tail = next;
         --tx->count;
-        return;
+        return TX_START_STARTED;
     }
 
     tx->busy = false;
     if (status != HAL_BUSY) {
         /* HAL_BUSY：队首未出队，下一轮 Poll 重试，不覆盖其他发送者的数据。 */
         tx_latch_error(tx, ERR_HW_FAULT);
+        return TX_START_FAILED;
     }
+    return TX_START_BUSY;
 }
 
 static ErrorCode_e tx_enqueue(Bsp_UartTx_t *tx, uint8_t byte)
@@ -227,6 +244,115 @@ ErrorCode_e BSP_Uart_WriteByte(uint8_t byte)
     return result;
 }
 
+static Bsp_UartTx_t *tx_for_instance(Bsp_Uart_Instance_e instance)
+{
+    if (instance == BSP_UART_INSTANCE_USART2) { return &s_uart_tx; }
+    if (instance == BSP_UART_INSTANCE_USART1) { return &s_debug_tx; }
+    return NULL;
+}
+
+static bool tx_channel_failed(const Bsp_UartTx_t *tx)
+{
+    if (tx->error != ERR_OK) { return true; }
+    return tx == &s_uart_tx && s_error != ERR_OK;
+}
+
+Bsp_Uart_TxResult_e BSP_Uart_TryWriteFrame(Bsp_Uart_Instance_e instance,
+                                          const uint8_t *data, uint16_t length,
+                                          Bsp_Uart_TxTicket_t *ticket)
+{
+    Bsp_UartTx_t *tx;
+    Bsp_Uart_TxTicket_t pending;
+    uint16_t capacity;
+    uint16_t old_head;
+    uint16_t old_count;
+    uint16_t new_head;
+    uint32_t primask;
+    uint32_t completed_before;
+    uint32_t active_before;
+
+    if (ticket == NULL) { return BSP_UART_TX_INVALID_PARAM; }
+    *ticket = (Bsp_Uart_TxTicket_t){0};
+    if (instance == BSP_UART_INSTANCE_USART2) {
+        capacity = BSP_UART_TX_CAPACITY;
+    } else if (instance == BSP_UART_INSTANCE_USART1) {
+        capacity = BSP_DEBUG_UART_TX_CAPACITY;
+    } else {
+        return BSP_UART_TX_INVALID_PARAM;
+    }
+    if (data == NULL || length == 0U || length > capacity) {
+        return BSP_UART_TX_INVALID_PARAM;
+    }
+    tx = tx_for_instance(instance);
+    if (!tx->initialized) { return BSP_UART_TX_NOT_INITIALIZED; }
+    if (tx_channel_failed(tx)) { return BSP_UART_TX_CHANNEL_ERROR; }
+    if (length > (uint16_t)(tx->capacity - tx->count)) {
+        return BSP_UART_TX_NO_SPACE;
+    }
+
+    /*
+     * ISR只更新active byte对应的busy/completed，不读环；这里在环外复制到
+     * 尚未提交的空槽。复制期间即使完成前一字节，也不会改变head/count。
+     */
+    old_head = tx->head;
+    old_count = tx->count;
+    for (uint16_t i = 0U; i < length; ++i) {
+        uint16_t index = (uint16_t)(old_head + i);
+        if (index >= tx->capacity) { index = (uint16_t)(index - tx->capacity); }
+        tx->buffer[index] = data[i];
+    }
+    new_head = (uint16_t)(old_head + length);
+    if (new_head >= tx->capacity) { new_head = (uint16_t)(new_head - tx->capacity); }
+
+    /*
+     * 极短临界区：一致地采样completed/busy并一次提交head/count/目标。
+     * 已接受但尚未完成的字节数恒为count + busy；加入整帧长度即为总目标。
+     */
+    primask = __get_PRIMASK();
+    __disable_irq();
+    completed_before = tx->completed;
+    active_before = tx->busy ? 1U : 0U;
+    tx->head = new_head;
+    tx->count = (uint16_t)(old_count + length);
+    pending.generation = tx->generation;
+    pending.completed_target = completed_before + active_before
+                               + (uint32_t)old_count + (uint32_t)length;
+    pending.instance = instance;
+    pending.valid = true;
+    __set_PRIMASK(primask);
+
+    (void)tx_start_next(tx);
+    if (tx_channel_failed(tx)) { return BSP_UART_TX_START_FAILED; }
+    *ticket = pending;
+    return BSP_UART_TX_ACCEPTED;
+}
+
+Bsp_Uart_TxTicketState_e BSP_Uart_GetTxTicketState(const Bsp_Uart_TxTicket_t *ticket)
+{
+    const Bsp_UartTx_t *tx;
+    uint32_t completed;
+
+    if (ticket == NULL || !ticket->valid) { return BSP_UART_TX_TICKET_INVALID; }
+    tx = tx_for_instance(ticket->instance);
+    if (tx == NULL || !tx->initialized || ticket->generation != tx->generation) {
+        return BSP_UART_TX_TICKET_INVALID;
+    }
+    completed = tx->completed;
+    if ((uint32_t)(completed - ticket->completed_target) < 0x80000000U) {
+        return BSP_UART_TX_TICKET_COMPLETE;
+    }
+    if (tx_channel_failed(tx)) { return BSP_UART_TX_TICKET_FAILED; }
+    return BSP_UART_TX_TICKET_PENDING;
+}
+
+uint16_t BSP_Uart_GetTxFree(Bsp_Uart_Instance_e instance)
+{
+    const Bsp_UartTx_t *tx = tx_for_instance(instance);
+
+    if (tx == NULL || !tx->initialized) { return 0U; }
+    return (uint16_t)(tx->capacity - tx->count);
+}
+
 void BSP_Uart_TxPoll(void)
 {
     if (!s_initialized) { return; }
@@ -252,6 +378,7 @@ ErrorCode_e BSP_Uart_Abort(void)
     HAL_StatusTypeDef rx_status;
     HAL_StatusTypeDef tx_status;
 
+    ++s_uart_tx.generation;
     if (!s_initialized) { return ERR_OK; }
     HAL_NVIC_DisableIRQ(USART2_IRQn);
     rx_status = HAL_UART_AbortReceive(&huart2);

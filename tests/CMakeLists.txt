@@ -135,6 +135,18 @@ add_executable(test_uart_echo test_uart_echo.c
 target_include_directories(test_uart_echo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_echo COMMAND test_uart_echo)
 
+add_executable(test_bsp_uart_frame test_bsp_uart_frame.c
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_bsp_uart_frame BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_bsp_uart_frame COMMAND test_bsp_uart_frame)
+
+add_executable(test_bsp_uart_frame_wrap test_bsp_uart_frame.c
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_bsp_uart_frame_wrap BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_bsp_uart_frame_wrap PRIVATE
+    BSP_UART_TX_INITIAL_COMPLETED=0xFFFFFFF0U)
+add_test(NAME test_bsp_uart_frame_wrap COMMAND test_bsp_uart_frame_wrap wrap)
+
 add_executable(test_app_protocol test_app_protocol.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c

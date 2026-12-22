@@ -13,6 +13,7 @@
 #define BSP_UART_H
 
 #include "error_code.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -27,6 +28,69 @@ extern "C" {
 
 /** USART1 调试发送队列容量（正在由 HAL 发送的一字节不占队列槽）。 */
 #define BSP_DEBUG_UART_TX_CAPACITY 128U
+
+/** TX帧接口的发送实例标识；同时用于隔离各实例的ticket。 */
+typedef enum {
+    BSP_UART_INSTANCE_USART2 = 0, /**< 蓝牙USART2 */
+    BSP_UART_INSTANCE_USART1 = 1  /**< 调试USART1（BSP内的Debug TX引擎） */
+} Bsp_Uart_Instance_e;
+
+/** 整帧提交结果；只有ACCEPTED类结果已经把整帧交给BSP。 */
+typedef enum {
+    BSP_UART_TX_INVALID_PARAM = 0, /**< 指针/长度/实例/ticket输出无效，未提交 */
+    BSP_UART_TX_NOT_INITIALIZED,   /**< 指定实例未初始化，未提交 */
+    BSP_UART_TX_CHANNEL_ERROR,     /**< 已锁存通道错误，未接受新帧 */
+    BSP_UART_TX_NO_SPACE,          /**< 完整帧放不进当前剩余环空间，未提交 */
+    BSP_UART_TX_ACCEPTED,          /**< 整帧已提交并取得有效ticket；不保证已发完 */
+    BSP_UART_TX_START_FAILED       /**< 整帧已提交归BSP，首次HAL启动失败且通道已锁存 */
+} Bsp_Uart_TxResult_e;
+
+/** 已提交帧的完成凭据；由整帧接口填写，不拥有缓冲区，也不可跨generation使用。 */
+typedef struct {
+    uint32_t generation;       /**< 提交时TX引擎的generation */
+    uint32_t completed_target; /**< 包含前置active/排队字节后的TxCplt目标计数 */
+    Bsp_Uart_Instance_e instance;
+    bool valid;                /**< 仅ACCEPTED返回的ticket为true */
+} Bsp_Uart_TxTicket_t;
+
+typedef enum {
+    BSP_UART_TX_TICKET_INVALID = 0, /**< 空/未初始化/实例不符/Abort或重初始化后的旧代 */
+    BSP_UART_TX_TICKET_PENDING,     /**< 本代有效且尚未达到完成目标 */
+    BSP_UART_TX_TICKET_COMPLETE,    /**< 目标字节已由TxCplt确认完成 */
+    BSP_UART_TX_TICKET_FAILED       /**< 本代有效但通道已锁存错误，目标未达到 */
+} Bsp_Uart_TxTicketState_e;
+
+/**
+ * @brief  非阻塞提交一整帧到USART2或USART1调试TX引擎（主循环调用）。
+ *         先检查完整长度能否放入现有TX环，再复制并提交；NO_SPACE不写环。
+ *         ACCEPTED时整帧归BSP所有，HAL_BUSY由后续Poll内部重试，调用者不可重交。
+ *         START_FAILED时整帧已经入环但首次启动失败且错误已锁存，同样不可重交；
+ *         该结果不产生有效ticket。所有失败输出ticket都会清零。
+ *         成功只表示BSP接受/启动发送，不代表蓝牙空口或手机收到。
+ * @param  instance BSP UART实例。
+ * @param  data 非空完整帧字节。
+ * @param  length 1..BSP_UART_TX_CAPACITY的帧长。
+ * @param  ticket 非空输出；仅ACCEPTED返回时valid=true。
+ * @return BSP_UART_TX_INVALID_PARAM/NOT_INITIALIZED/CHANNEL_ERROR/NO_SPACE/
+ *         ACCEPTED/START_FAILED；NO_SPACE和未接受错误保持队列、计数、错误不变。
+ */
+Bsp_Uart_TxResult_e BSP_Uart_TryWriteFrame(Bsp_Uart_Instance_e instance,
+                                          const uint8_t *data, uint16_t length,
+                                          Bsp_Uart_TxTicket_t *ticket);
+
+/**
+ * @brief  查询ticket状态；只读，不清发送计数、不修改使用中ticket。
+ *         generation不匹配（含Abort/reinit后）一律INVALID；当前代达到目标为
+ *         COMPLETE，未达到但通道锁存错误为FAILED，否则PENDING。
+ *         使用无符号模回绕差判断完成，不直接比较completed与target大小。
+ */
+Bsp_Uart_TxTicketState_e BSP_Uart_GetTxTicketState(const Bsp_Uart_TxTicket_t *ticket);
+
+/**
+ * @brief  只读查询指定实例TX环剩余槽数（capacity-count）。
+ *         active_byte不占count，也不算空闲容量；未初始化/无效实例返回0。
+ */
+uint16_t BSP_Uart_GetTxFree(Bsp_Uart_Instance_e instance);
 
 /**
  * @brief  初始化 USART2 并启动单字节中断接收。
@@ -57,7 +121,8 @@ ErrorCode_e BSP_Uart_ReadByte(uint8_t *byte);
 /**
  * @brief  停止 USART2 接收和 Echo 发送并丢弃发送缓冲；供故障边界调用，可重复调用。
  *         禁用 USART2 NVIC、取消 HAL 接收与发送并复位对应状态；不改变引脚
- *         或波特率，不证明外部蓝牙已停止发送。错误锁存保持可查询。
+ *         或波特率，不证明外部蓝牙已停止发送。每次调用递增USART2 TX generation，
+ *         使之前取得的ticket失效；错误锁存保持可查询。
  * @return ERR_OK 成功或未初始化；ERR_HW_FAULT 底层取消失败。
  */
 ErrorCode_e BSP_Uart_Abort(void);

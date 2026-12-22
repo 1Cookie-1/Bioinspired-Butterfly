@@ -34,6 +34,7 @@ int fake_usart1_tx_irq_calls;
 int fake_usart1_tx_complete_calls;
 int fake_usart1_tx_busy_calls;
 int fake_usart1_force_busy_remaining;
+int fake_usart1_complete_during_start_remaining;
 int fake_usart1_nvic_enable_calls;
 int fake_usart1_nvic_disable_calls;
 int fake_usart1_nvic_clear_calls;
@@ -49,6 +50,7 @@ int fake_usart2_tx_irq_calls;
 int fake_usart2_tx_complete_calls;
 int fake_usart2_tx_busy_calls;
 int fake_usart2_force_busy_remaining;
+int fake_usart2_complete_during_start_remaining;
 int fake_usart2_force_error_remaining;
 int fake_uart_abort_tx_calls;
 uint8_t fake_usart2_tx_captured[FAKE_UART2_TX_CAPTURE_CAPACITY];
@@ -68,6 +70,7 @@ void fake_uart1_reset_capture(void)
     fake_usart1_tx_complete_calls = 0;
     fake_usart1_tx_busy_calls = 0;
     fake_usart1_force_busy_remaining = 0;
+    fake_usart1_complete_during_start_remaining = 0;
     fake_usart1_tx_captured_count = 0U;
     memset(fake_usart1_tx_captured, 0, sizeof(fake_usart1_tx_captured));
     s_tx_error_pending = 0U;
@@ -80,6 +83,7 @@ void fake_uart2_reset_capture(void)
     fake_usart2_tx_complete_calls = 0;
     fake_usart2_tx_busy_calls = 0;
     fake_usart2_force_busy_remaining = 0;
+    fake_usart2_complete_during_start_remaining = 0;
     fake_usart2_force_error_remaining = 0;
     fake_usart2_tx_captured_count = 0U;
     memset(fake_usart2_tx_captured, 0, sizeof(fake_usart2_tx_captured));
@@ -230,6 +234,10 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t 
         huart->TxXferCount = Size;
         huart->ErrorCode = HAL_UART_ERROR_NONE;
         huart->gState = FAKE_UART_STATE_BUSY_TX;
+        if (fake_usart2_complete_during_start_remaining > 0) {
+            --fake_usart2_complete_during_start_remaining;
+            HAL_UART_IRQHandler(huart);
+        }
         return HAL_OK;
     }
     if (huart != &huart1) { return HAL_ERROR; }
@@ -248,6 +256,10 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t 
     huart->TxXferCount = Size;
     huart->ErrorCode = HAL_UART_ERROR_NONE;
     huart->gState = FAKE_UART_STATE_BUSY_TX;
+    if (fake_usart1_complete_during_start_remaining > 0) {
+        --fake_usart1_complete_during_start_remaining;
+        HAL_UART_IRQHandler(huart);
+    }
     return HAL_OK;
 }
 
