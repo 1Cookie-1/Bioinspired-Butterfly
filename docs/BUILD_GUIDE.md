@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 上表为专用舵机指令执行层接入后的最终 Debug/Release 全量重新编译实测值（GCC 16.2.0）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。未改变链接脚本、Heap/Stack 配置或 TIM3 硬件参数。
 
-PC 测试：**21 个可执行目标、48 个 CTest 场景、5822 项断言全部通过**。阶段1新增 `test_bsp_uart_frame` 432 项与编译期计数初值夹具 `test_bsp_uart_frame_wrap` 46 项，验证整帧原子性、NO_SPACE不变、USART1/2隔离、Ticket完成/失败、Abort/reinit代次失效、HAL_BUSY/错误/提前ISR完成及completed回绕；旧 `test_servo_pending_stop`334、`test_servo_control_disabled`33、`test_servo_control_enabled`240、`test_servo_command_integration`285、`test_servo`316、`test_bsp_pwm`305、`test_app_protocol`1664、`test_uart_debug`414、`test_bsp_uart`250、`test_app_link`36、`test_uart_echo`286 及其他回归全部通过。仅主机Fake验证，不是实物/蓝牙送达确认。
+PC 测试：**22 个可执行目标、49 个 CTest 场景、270667 项断言全部通过（Debug 与 Release 各实测一次）**。阶段2新增 `test_response_resources` 264845 项，覆盖普通槽3/E1/T1硬隔离、固定32字节载荷边界、E连续溢出统计、原子预约回滚、终态唯一/不可覆盖、BSP结果所有权、Token重放与旧代拒绝、16位ID从1..65535回绕及跳过仍存活ID；阶段1 `test_bsp_uart_frame`432、`test_bsp_uart_frame_wrap`46及其余全部旧回归继续通过。资源管理器已编入固件构建对象，但尚无生产调用者，链接器裁剪后Debug/Release占用与阶段1相同：Debug FLASH22148 B/RAM2368 B，Release FLASH11548 B/RAM2368 B。仅主机Fake验证，不是实物/蓝牙/手机送达确认。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

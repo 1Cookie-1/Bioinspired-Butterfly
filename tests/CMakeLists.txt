@@ -23,6 +23,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Application
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/protocol
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/response
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../Config
@@ -146,6 +147,10 @@ target_include_directories(test_bsp_uart_frame_wrap BEFORE PRIVATE ${CMAKE_CURRE
 target_compile_definitions(test_bsp_uart_frame_wrap PRIVATE
     BSP_UART_TX_INITIAL_COMPLETED=0xFFFFFFF0U)
 add_test(NAME test_bsp_uart_frame_wrap COMMAND test_bsp_uart_frame_wrap wrap)
+
+add_executable(test_response_resources test_response_resources.c
+    ../Modules/response/response_resources.c)
+add_test(NAME test_response_resources COMMAND test_response_resources)
 
 add_executable(test_app_protocol test_app_protocol.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
