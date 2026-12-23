@@ -186,3 +186,19 @@ add_executable(test_attitude_service test_attitude_service.c
     ../BSP/bsp_jy61_uart/bsp_jy61_uart.c ../BSP/bsp_uart/bsp_uart.c)
 target_include_directories(test_attitude_service BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_attitude_service COMMAND test_attitude_service)
+
+set(jy61_diag_test_sources
+    fakes/uart_hal_fake.c ../Application/jy61_diag.c
+    ../Application/attitude_service.c ../Modules/jy61/jy61_protocol.c
+    ../Common/common_time.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c
+    ../BSP/bsp_uart/bsp_uart.c)
+
+add_executable(test_jy61_diag test_jy61_diag.c ${jy61_diag_test_sources})
+target_include_directories(test_jy61_diag BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_jy61_diag PRIVATE JY61_DIAG_ENABLE=1U)
+add_test(NAME test_jy61_diag COMMAND test_jy61_diag)
+
+add_executable(test_jy61_diag_disabled test_jy61_diag.c ${jy61_diag_test_sources})
+target_include_directories(test_jy61_diag_disabled BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_jy61_diag_disabled PRIVATE JY61_DIAG_ENABLE=0U)
+add_test(NAME test_jy61_diag_disabled COMMAND test_jy61_diag_disabled)

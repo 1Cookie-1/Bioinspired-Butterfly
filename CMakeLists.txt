@@ -28,6 +28,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
+# Temporary JY61P USART1 diagnostics are opt-in for bring-up/test builds only.
+option(JY61_DIAG_ENABLE "Enable temporary JY61P diagnostics on USART1" OFF)
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -50,6 +53,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/app_scheduler.c
     Application/app_state.c
     Application/attitude_service.c
+    Application/jy61_diag.c
     BSP/bsp_board/bsp_board.c
     BSP/bsp_gpio/bsp_gpio.c
     BSP/bsp_pwm/bsp_pwm.c
@@ -89,6 +93,10 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
+
+if(JY61_DIAG_ENABLE)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE JY61_DIAG_ENABLE=1U)
+endif()
 
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)

@@ -6,7 +6,7 @@
 
 USART2（PA2/PA3，9600 8N1）由`BSP_Uart_Init`运行：NVIC中断接收单字节到64字节环，主循环`App_Link_Poll`有界消费并镜像到USART1调试TX。当前响应为固定词表`PONG`、`ERR,COMMAND`、`ERR,PARAM`及经资源/Ticket管理的`REJECTED/ACCEPTED/STARTED/PENDING/FAILED/STOPPED/CANCELED`；旧`OK,PARSED`已不再发送。`App_Link`只把动作交`ServoControl`，安全范围默认`SERVO_SAFETY_RANGE_ENABLED=0`，L/R/B被明确拒绝且不改PWM；S仍停两路。范围启用后先预设再非阻塞启动，故障锁存并尽力停两路。真实蓝牙/USB-TTL/舵机动作与板级通信尚未验证。
 
-阶段4-B新增独立USART3接收（PB11 RX/PB10 TX映射，9600 8N1）：`BSP_Jy61_Uart`只做中断单字节接收/固定环/重挂与错误锁存恢复，`Modules/jy61`纯C校验11字节0x55帧并换算三轴加速度(g)、角速度(°/s)、角度(°)，`AttitudeService`在主循环最多每轮取32字节并维护250ms三组新鲜度/超时与统计。字段、校验与来源见[`docs/JY61P_PROTOCOL.md`](docs/JY61P_PROTOCOL.md)。USART3异常不终止USART1/2；姿态数据仅可读快照，未接姿态闭环/舵机/飞控，尚未上电验证真实模块。
+阶段4-B新增独立USART3接收（PB11 RX/PB10 TX映射，9600 8N1）：`BSP_Jy61_Uart`只做中断单字节接收/固定环/重挂与错误锁存恢复，`Modules/jy61`纯C校验11字节0x55帧并换算三轴加速度(g)、角速度(°/s)、角度(°)，`AttitudeService`在主循环最多每轮取32字节并维护250ms三组新鲜度/超时与统计。字段、校验与来源见[`docs/JY61P_PROTOCOL.md`](docs/JY61P_PROTOCOL.md)。USART3异常不终止USART1/2；姿态数据仅可读快照，未接姿态闭环/舵机/飞控，尚未上电验证真实模块。阶段4-C另提供默认关闭的临时USART1诊断（CMake `-DJY61_DIAG_ENABLE=ON`显式开启，200ms周期、两条完整非阻塞ASCII行），仅用于台架观察姿态、有效/过期与错误统计，详见[`docs/JY61P_DIAGNOSTICS.md`](docs/JY61P_DIAGNOSTICS.md)。
 
 详细架构、模块状态、待核实硬件事项和构建步骤见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/MODULES.md`](docs/MODULES.md)、[`docs/HARDWARE_TODO.md`](docs/HARDWARE_TODO.md)、[`docs/BUILD_GUIDE.md`](docs/BUILD_GUIDE.md)。
 
