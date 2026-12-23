@@ -20,12 +20,33 @@ typedef struct {
     uint8_t ChannelState[4];    /* 0 = READY, 1 = BUSY, as used by PWM_Start */
 } TIM_HandleTypeDef;
 
-typedef struct { uint32_t SR; uint32_t DR; } USART_TypeDef;
+typedef struct {
+    uint32_t SR;
+    uint32_t DR;
+    uint32_t BRR;
+    uint32_t CR1;
+    uint32_t CR2;
+    uint32_t CR3;
+} USART_TypeDef;
+
+typedef struct { uint32_t CR; uint32_t CFGR; } RCC_TypeDef;
+typedef struct { uint32_t CRH; uint32_t IDR; } GPIO_TypeDef;
+
+typedef struct {
+    uint32_t BaudRate;
+    uint32_t WordLength;
+    uint32_t StopBits;
+    uint32_t Parity;
+    uint32_t Mode;
+    uint32_t HwFlowCtl;
+    uint32_t OverSampling;
+} UART_InitTypeDef;
 
 typedef struct {
     USART_TypeDef *Instance;
     uint32_t ErrorCode;
     uint32_t gState;
+    UART_InitTypeDef Init;
     uint8_t *pTxBuffPtr;
     uint16_t TxXferCount;
 } UART_HandleTypeDef;
@@ -44,12 +65,22 @@ extern bool fake_clock_enabled;
 extern USART_TypeDef fake_usart2_regs;
 extern USART_TypeDef fake_usart1_regs;
 extern USART_TypeDef fake_usart3_regs;
+extern RCC_TypeDef fake_rcc_regs;
+extern GPIO_TypeDef fake_gpiob_regs;
 extern UART_HandleTypeDef huart1;
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
 #define USART2 (&fake_usart2_regs)
 #define USART1 (&fake_usart1_regs)
 #define USART3 (&fake_usart3_regs)
+#define RCC (&fake_rcc_regs)
+#define GPIOB (&fake_gpiob_regs)
+#define USART_SR_PE   0x00000001U
+#define USART_SR_FE   0x00000002U
+#define USART_SR_NE   0x00000004U
+#define USART_SR_ORE  0x00000008U
+#define USART_SR_RXNE 0x00000020U
+#define UART_MODE_TX_RX 0x0000000CU
 #define FAKE_UART_STATE_READY      0x20U
 #define FAKE_UART_STATE_BUSY_TX    0x21U
 /* Production checks the real HAL state constant; the Fake uses the same value. */
@@ -123,6 +154,7 @@ void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t Sub
 void HAL_NVIC_EnableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn);
+uint32_t HAL_RCC_GetPCLK1Freq(void);
 
 /* Host model for the Cortex-M PRIMASK intrinsics used by short critical sections. */
 extern bool fake_irq_masked;
@@ -176,16 +208,17 @@ extern HAL_StatusTypeDef fake_usart3_init_result;
 extern HAL_StatusTypeDef fake_usart3_abort_result;
 extern int fake_usart3_receive_fail_remaining;
 extern int fake_usart3_hal_calls_while_masked;
+extern uint32_t fake_pclk1_hz;
+extern uint32_t fake_usart3_dr_reads;
+extern uint32_t fake_usart3_dr_reads_at_hal_entry;
 void fake_usart3_inject_rx(uint8_t byte);
 void fake_usart3_inject_error(uint32_t error_code);
 void fake_usart3_reset_rx_state(void);
-#define __HAL_UART_CLEAR_OREFLAG(__HANDLE__) do { \
-    volatile uint32_t fake_uart_sr = (__HANDLE__)->Instance->SR; \
-    volatile uint32_t fake_uart_dr = (__HANDLE__)->Instance->DR; \
-    (void)fake_uart_sr; (void)fake_uart_dr; \
-} while (0)
+void fake_uart_clear_error_sequence(UART_HandleTypeDef *huart);
+#define __HAL_UART_CLEAR_OREFLAG(__HANDLE__) \
+    do { fake_uart_clear_error_sequence((__HANDLE__)); } while (0)
 
-#define FAKE_UART1_TX_CAPTURE_CAPACITY 512U
+#define FAKE_UART1_TX_CAPTURE_CAPACITY 1024U
 extern int fake_usart1_mx_init_calls;
 extern int fake_usart1_hal_init_calls;
 extern int fake_usart1_tx_start_calls;

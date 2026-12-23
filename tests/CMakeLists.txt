@@ -209,3 +209,9 @@ add_executable(test_jy61_diag_boundaries test_jy61_diag_boundaries.c
 target_include_directories(test_jy61_diag_boundaries BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 target_compile_definitions(test_jy61_diag_boundaries PRIVATE JY61_DIAG_ENABLE=1U)
 add_test(NAME test_jy61_diag_boundaries COMMAND test_jy61_diag_boundaries)
+
+add_executable(test_bsp_jy61_uart_runtime_diag test_bsp_jy61_uart_runtime_diag.c
+    fakes/uart_hal_fake.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_bsp_jy61_uart_runtime_diag BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_bsp_jy61_uart_runtime_diag PRIVATE JY61_DIAG_ENABLE=1U)
+add_test(NAME test_bsp_jy61_uart_runtime_diag COMMAND test_bsp_jy61_uart_runtime_diag)

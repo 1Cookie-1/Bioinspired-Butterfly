@@ -132,3 +132,18 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   重挂清ErrorCode），之后才决定ORE/非阻塞路径并调用ErrorCallback；非阻塞路径在
   回调后清ErrorCode，阻塞ORE保留到恢复。测试覆盖RXNE+FE、NE、ORE、PE、多位组合、
   无RXNE的ORE回退、连续不同错误无快照残留及恢复计数。
+
+## 运行期寄存器与原始错误现场（阶段4-E）
+
+- 仅`JY61_DIAG_ENABLE=1`编译BSP的运行期诊断结构/getter/采集。`BSP_Jy61_Uart_Init`
+  在HAL UART初始化及单字节Receive_IT成功后、使能NVIC前，一次性采集
+  `HAL_RCC_GetPCLK1Freq()/huart3.Init字段/BRR/CR1/CR2/CR3/RCC->CR/CFGR/GPIOB->CRH`，
+  以valid标记发布；重复Init不重采样，Init/Abort使旧valid失效并清原始计数。
+- `BSP_Jy61_Uart_IrqHandler`在HAL调用前仅只读一次`USART3->SR`，按
+  `USART_SR_NE/FE/ORE/PE`（硬件位值与HAL ErrorCode不同）累计raw_*并首次锁存
+  SR/CR1/CR2/CR3/GPIOB_CRH/IDR；不读DR、不写寄存器、不做格式化或发送。随后原样
+  调用HAL，R2快照/接收/恢复/解析语义未改。
+- Getter在保存/恢复PRIMASK的短临界区复制固定结构；raw计数为uint32自然回绕。
+  该原始证据与旧HAL ErrorCallback统计分开，便于验证配置/物理层问题是否先于恢复。
+  主机Fake模拟SR置位、DR读清RXNE/错误位、宏清错与DR读计数、BRR生成；实机实际
+  寄存器/波形仍需烧录后读取。

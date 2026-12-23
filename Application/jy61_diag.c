@@ -3,13 +3,15 @@
 #if JY61_DIAG_ENABLE
 
 #include "attitude_service.h"
+#include "bsp_jy61_uart.h"
 #include "bsp_uart.h"
 #include "common_time.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 #define DIAG_FRAME_CAPACITY BSP_DEBUG_UART_TX_CAPACITY
-#define DIAG_FRAME_COUNT 4U
+#define DIAG_MAX_FRAMES 8U
+#define DIAG_RAW_PERIOD_MS 1000U
 
 typedef struct {
     uint8_t *bytes;
@@ -17,12 +19,16 @@ typedef struct {
     bool overflow;
 } DiagText_t;
 
-static uint8_t s_pending[DIAG_FRAME_COUNT][DIAG_FRAME_CAPACITY];
-static uint16_t s_pending_length[DIAG_FRAME_COUNT];
+static uint8_t s_pending[DIAG_MAX_FRAMES][DIAG_FRAME_CAPACITY];
+static uint16_t s_pending_length[DIAG_MAX_FRAMES];
 static uint8_t s_pending_index;
 static uint8_t s_pending_count;
 static bool s_has_sample;
 static TimeMs_t s_last_capture_ms;
+static bool s_config_emitted;
+static bool s_first_raw_emitted;
+static bool s_has_raw_sample;
+static TimeMs_t s_last_raw_ms;
 
 static void append_char(DiagText_t *text, char c)
 {
@@ -51,6 +57,15 @@ static void append_unsigned(DiagText_t *text, uint32_t value)
         value /= 10U;
     } while (value != 0U);
     while (count > 0U) { append_char(text, digits[--count]); }
+}
+
+static void append_hex32(DiagText_t *text, uint32_t value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+
+    for (uint8_t remaining = 8U; remaining > 0U; --remaining) {
+        append_char(text, digits[(value >> ((remaining - 1U) * 4U)) & 0x0FU]);
+    }
 }
 
 static void append_fixed(DiagText_t *text, float value, int32_t factor)
@@ -158,6 +173,89 @@ static void build_recovery_line(const AttitudeServiceStats_t *stats, uint8_t fra
     s_pending_length[frame] = finish_text(&text);
 }
 
+static void build_config_line(const BSP_Jy61_UartConfigSnapshot_t *config, uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU CFG PCLK1=");
+    append_unsigned(&text, config->pclk1_hz);
+    append_text(&text, " BAUD=");
+    append_unsigned(&text, config->baud_rate);
+    append_text(&text, " WORD=");
+    append_hex32(&text, config->word_length);
+    append_text(&text, " STOP=");
+    append_hex32(&text, config->stop_bits);
+    append_text(&text, " PARITY=");
+    append_hex32(&text, config->parity);
+    append_text(&text, " MODE=");
+    append_hex32(&text, config->mode);
+    append_text(&text, " FLOW=");
+    append_hex32(&text, config->hw_flow_ctl);
+    append_text(&text, " OVER=");
+    append_hex32(&text, config->over_sampling);
+    s_pending_length[frame] = finish_text(&text);
+}
+
+static void build_config_registers_line(const BSP_Jy61_UartConfigSnapshot_t *config,
+                                        uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU CFGREG BRR=");
+    append_hex32(&text, config->brr);
+    append_text(&text, " CR1=");
+    append_hex32(&text, config->cr1);
+    append_text(&text, " CR2=");
+    append_hex32(&text, config->cr2);
+    append_text(&text, " CR3=");
+    append_hex32(&text, config->cr3);
+    append_text(&text, " RCCCR=");
+    append_hex32(&text, config->rcc_cr);
+    append_text(&text, " RCCCFGR=");
+    append_hex32(&text, config->rcc_cfgr);
+    append_text(&text, " CRH=");
+    append_hex32(&text, config->gpiob_crh);
+    s_pending_length[frame] = finish_text(&text);
+}
+
+static void build_first_error_line(const BSP_Jy61_UartFirstErrorSnapshot_t *first,
+                                   uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU RAW FIRST SR=");
+    append_hex32(&text, first->sr);
+    append_text(&text, " CR1=");
+    append_hex32(&text, first->cr1);
+    append_text(&text, " CR2=");
+    append_hex32(&text, first->cr2);
+    append_text(&text, " CR3=");
+    append_hex32(&text, first->cr3);
+    append_text(&text, " CRH=");
+    append_hex32(&text, first->gpiob_crh);
+    append_text(&text, " IDR=");
+    append_hex32(&text, first->gpiob_idr);
+    s_pending_length[frame] = finish_text(&text);
+}
+
+static void build_raw_error_counts_line(const BSP_Jy61_UartRuntimeDiag_t *runtime,
+                                        uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU RAW ERR EVENTS=");
+    append_unsigned(&text, runtime->raw_error_events);
+    append_text(&text, " NE=");
+    append_unsigned(&text, runtime->raw_ne_events);
+    append_text(&text, " FE=");
+    append_unsigned(&text, runtime->raw_fe_events);
+    append_text(&text, " ORE=");
+    append_unsigned(&text, runtime->raw_ore_events);
+    append_text(&text, " PE=");
+    append_unsigned(&text, runtime->raw_pe_events);
+    s_pending_length[frame] = finish_text(&text);
+}
+
 static void submit_one_pending(void)
 {
     Bsp_Uart_TxTicket_t ticket;
@@ -186,12 +284,22 @@ void Jy61Diag_Init(void)
     s_pending_count = 0U;
     s_has_sample = false;
     s_last_capture_ms = 0U;
+    s_config_emitted = false;
+    s_first_raw_emitted = false;
+    s_has_raw_sample = false;
+    s_last_raw_ms = 0U;
 }
 
 void Jy61Diag_Poll(TimeMs_t now_ms)
 {
     AttitudeSnapshot_t snapshot;
     AttitudeServiceStats_t stats;
+    BSP_Jy61_UartRuntimeDiag_t runtime;
+    uint8_t frame_count = 0U;
+    bool config_emitted = s_config_emitted;
+    bool first_raw_emitted = s_first_raw_emitted;
+    bool raw_sampled = s_has_raw_sample;
+    TimeMs_t raw_sample_ms = s_last_raw_ms;
 
     if (s_pending_index < s_pending_count) {
         /* Backpressure: finish the captured set before taking another sample. */
@@ -206,17 +314,38 @@ void Jy61Diag_Poll(TimeMs_t now_ms)
     s_last_capture_ms = now_ms;
     if (AttitudeService_GetSnapshot(now_ms, &snapshot) != ERR_OK) { return; }
     if (AttitudeService_GetStats(&stats) != ERR_OK) { return; }
+    if (BSP_Jy61_Uart_GetRuntimeDiag(&runtime) != ERR_OK) { return; }
 
-    for (uint8_t i = 0U; i < DIAG_FRAME_COUNT; ++i) { s_pending_length[i] = 0U; }
-    build_values_line(&snapshot, 0U);
-    build_stats_line(&snapshot, &stats, 1U);
-    build_error_classes_line(&stats, 2U);
-    build_recovery_line(&stats, 3U);
-    for (uint8_t i = 0U; i < DIAG_FRAME_COUNT; ++i) {
+    for (uint8_t i = 0U; i < DIAG_MAX_FRAMES; ++i) { s_pending_length[i] = 0U; }
+    build_values_line(&snapshot, frame_count++);
+    build_stats_line(&snapshot, &stats, frame_count++);
+    build_error_classes_line(&stats, frame_count++);
+    build_recovery_line(&stats, frame_count++);
+    if (!config_emitted && runtime.config.valid) {
+        build_config_line(&runtime.config, frame_count++);
+        build_config_registers_line(&runtime.config, frame_count++);
+        config_emitted = true;
+    }
+    if (!first_raw_emitted && runtime.first_error.valid) {
+        build_first_error_line(&runtime.first_error, frame_count++);
+        first_raw_emitted = true;
+    }
+    if (runtime.raw_error_events != 0U
+        && (!raw_sampled
+            || Common_Time_ElapsedMs(now_ms, raw_sample_ms) >= DIAG_RAW_PERIOD_MS)) {
+        build_raw_error_counts_line(&runtime, frame_count++);
+        raw_sampled = true;
+        raw_sample_ms = now_ms;
+    }
+    for (uint8_t i = 0U; i < frame_count; ++i) {
         if (s_pending_length[i] == 0U) { return; }
     }
+    s_config_emitted = config_emitted;
+    s_first_raw_emitted = first_raw_emitted;
+    s_has_raw_sample = raw_sampled;
+    s_last_raw_ms = raw_sample_ms;
     s_pending_index = 0U;
-    s_pending_count = DIAG_FRAME_COUNT;
+    s_pending_count = frame_count;
     submit_one_pending();
 }
 

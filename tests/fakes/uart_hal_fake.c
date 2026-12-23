@@ -6,9 +6,14 @@
 USART_TypeDef fake_usart1_regs;
 USART_TypeDef fake_usart2_regs;
 USART_TypeDef fake_usart3_regs;
+RCC_TypeDef fake_rcc_regs;
+GPIO_TypeDef fake_gpiob_regs;
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 UART_HandleTypeDef huart3;
+uint32_t fake_pclk1_hz;
+uint32_t fake_usart3_dr_reads;
+uint32_t fake_usart3_dr_reads_at_hal_entry;
 
 bool fake_irq_masked;
 int fake_irq_disable_calls;
@@ -119,6 +124,8 @@ void fake_usart3_reset_rx_state(void)
     s_jy_rx_pending = false;
     s_jy_rx_pending_byte = 0U;
     s_jy_error_pending = 0U;
+    fake_usart3_regs.SR &= ~(USART_SR_RXNE | USART_SR_PE | USART_SR_FE
+                              | USART_SR_NE | USART_SR_ORE);
 }
 
 void fake_uart1_reset_capture(void)
@@ -159,6 +166,13 @@ void fake_uart_reset(void)
     memset(&huart1, 0, sizeof(huart1));
     memset(&huart2, 0, sizeof(huart2));
     memset(&huart3, 0, sizeof(huart3));
+    fake_rcc_regs.CR = 0x03030083U;
+    fake_rcc_regs.CFGR = 0x0000001AU;
+    fake_gpiob_regs.CRH = 0x444444B4U;
+    fake_gpiob_regs.IDR = 0x0000FFFFU;
+    fake_pclk1_hz = 36000000U;
+    fake_usart3_dr_reads = 0U;
+    fake_usart3_dr_reads_at_hal_entry = 0U;
     fake_uart_mx_init_calls = 0;
     fake_uart_hal_init_calls = 0;
     fake_uart_deinit_calls = 0;
@@ -233,11 +247,32 @@ void fake_usart3_inject_rx(uint8_t byte)
 {
     s_jy_rx_pending_byte = byte;
     s_jy_rx_pending = true;
+    fake_usart3_regs.SR |= USART_SR_RXNE;
 }
 
 void fake_usart3_inject_error(uint32_t error_code)
 {
     s_jy_error_pending |= error_code;
+    /* HAL_UART_ERROR_* are ErrorCode masks, not the differently numbered SR bits. */
+    if ((error_code & HAL_UART_ERROR_NE) != 0U) { fake_usart3_regs.SR |= USART_SR_NE; }
+    if ((error_code & HAL_UART_ERROR_FE) != 0U) { fake_usart3_regs.SR |= USART_SR_FE; }
+    if ((error_code & HAL_UART_ERROR_ORE) != 0U) { fake_usart3_regs.SR |= USART_SR_ORE; }
+    if ((error_code & HAL_UART_ERROR_PE) != 0U) { fake_usart3_regs.SR |= USART_SR_PE; }
+}
+
+void fake_uart_clear_error_sequence(UART_HandleTypeDef *huart)
+{
+    if (huart == &huart3) {
+        /* F1: reading SR followed by DR clears RXNE and PE/FE/NE/ORE. */
+        ++fake_usart3_dr_reads;
+        fake_usart3_regs.SR &= ~(USART_SR_RXNE | USART_SR_PE | USART_SR_FE
+                                  | USART_SR_NE | USART_SR_ORE);
+    }
+}
+
+uint32_t HAL_RCC_GetPCLK1Freq(void)
+{
+    return fake_pclk1_hz;
 }
 
 void fake_uart1_inject_error(uint32_t error_code)
@@ -263,6 +298,13 @@ void MX_USART3_UART_Init(void)
 {
     ++fake_usart3_mx_init_calls;
     huart3.Instance = USART3;
+    huart3.Init.BaudRate = 9600U;
+    huart3.Init.WordLength = 0U;      /* UART_WORDLENGTH_8B */
+    huart3.Init.StopBits = 0U;        /* UART_STOPBITS_1 */
+    huart3.Init.Parity = 0U;          /* UART_PARITY_NONE */
+    huart3.Init.Mode = UART_MODE_TX_RX;
+    huart3.Init.HwFlowCtl = 0U;       /* UART_HWCONTROL_NONE */
+    huart3.Init.OverSampling = 0U;    /* UART_OVERSAMPLING_16 */
     (void)HAL_UART_Init(&huart3);
 }
 
@@ -275,6 +317,17 @@ HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
             huart->Instance = USART3;
             huart->ErrorCode = HAL_UART_ERROR_NONE;
             huart->gState = FAKE_UART_STATE_READY;
+            fake_usart3_regs.CR1 = 0x00002000U | huart->Init.Mode
+                                    | huart->Init.WordLength | huart->Init.Parity
+                                    | huart->Init.OverSampling;
+            fake_usart3_regs.CR2 = huart->Init.StopBits & 0x00003000U;
+            fake_usart3_regs.CR3 = huart->Init.HwFlowCtl & 0x00000C00U;
+            if (huart->Init.BaudRate != 0U) {
+                uint32_t scaled = (fake_pclk1_hz * 25U) / (4U * huart->Init.BaudRate);
+                uint32_t mantissa = scaled / 100U;
+                uint32_t fraction = (((scaled - (mantissa * 100U)) * 16U) + 50U) / 100U;
+                fake_usart3_regs.BRR = (mantissa << 4U) + fraction;
+            }
         }
         return fake_usart3_init_result;
     }
@@ -408,9 +461,8 @@ HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart)
         fake_usart3_receive_armed = false;
         s_jy_rx_ptr = NULL;
         s_jy_rx_count = 0U;
-        if (fake_usart3_abort_result == HAL_OK) {
-            huart->ErrorCode = HAL_UART_ERROR_NONE;
-        }
+        /* Real F1 AbortReceive disables interrupts/state but does not clear
+           ErrorCode; UART_Start_Receive_IT does that on a later successful rearm. */
         return fake_usart3_abort_result;
     }
     if (huart != &huart2) { return HAL_ERROR; }
@@ -441,6 +493,7 @@ void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
         bool blocking_error;
 
         ++fake_usart3_irq_calls;
+        fake_usart3_dr_reads_at_hal_entry = fake_usart3_dr_reads;
         /*
          * HAL 1.1.10 sets ErrorCode before UART_Receive_IT. The RX completion
          * callback runs while those bits are live and BSP rearm clears them via
@@ -450,6 +503,11 @@ void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
         if (pending_error != 0U) { huart->ErrorCode |= pending_error; }
         if (s_jy_rx_pending && fake_usart3_receive_armed
             && s_jy_rx_ptr != NULL && s_jy_rx_count > 0U) {
+            /* HAL_UART_IRQHandler's UART_Receive_IT reads DR: RXNE and the
+               associated PE/FE/NE/ORE flags clear on the F1. */
+            ++fake_usart3_dr_reads;
+            fake_usart3_regs.SR &= ~(USART_SR_RXNE | USART_SR_PE | USART_SR_FE
+                                      | USART_SR_NE | USART_SR_ORE);
             *s_jy_rx_ptr = s_jy_rx_pending_byte;
             --s_jy_rx_count;
             s_jy_rx_pending = false;

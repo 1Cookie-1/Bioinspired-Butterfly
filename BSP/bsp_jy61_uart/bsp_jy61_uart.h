@@ -8,6 +8,7 @@
 
 #include "common_types.h"
 #include "error_code.h"
+#include "jy61_diag_config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,6 +40,54 @@ typedef struct {
     uint32_t recoveries;
     uint32_t init_failures;
 } BSP_Jy61_UartStats_t;
+
+#if JY61_DIAG_ENABLE
+/** One non-ISR sample taken after successful USART3 initialization. */
+typedef struct {
+    bool valid;
+    uint32_t pclk1_hz;
+    uint32_t baud_rate;
+    uint32_t word_length;
+    uint32_t stop_bits;
+    uint32_t parity;
+    uint32_t mode;
+    uint32_t hw_flow_ctl;
+    uint32_t over_sampling;
+    uint32_t brr;
+    uint32_t cr1;
+    uint32_t cr2;
+    uint32_t cr3;
+    uint32_t rcc_cr;
+    uint32_t rcc_cfgr;
+    uint32_t gpiob_crh;
+} BSP_Jy61_UartConfigSnapshot_t;
+
+/** Read-only register values captured before the first erroneous HAL IRQ. */
+typedef struct {
+    bool valid;
+    uint32_t sr;
+    uint32_t cr1;
+    uint32_t cr2;
+    uint32_t cr3;
+    uint32_t gpiob_crh;
+    uint32_t gpiob_idr;
+} BSP_Jy61_UartFirstErrorSnapshot_t;
+
+/**
+ * Runtime register evidence. Raw counters count USART3 IRQ entries whose
+ * pre-HAL SR had an error flag; they are independent of the HAL callback
+ * stats. Every uint32 raw counter wraps modulo 2^32.
+ */
+typedef struct {
+    BSP_Jy61_UartConfigSnapshot_t config;
+    BSP_Jy61_UartFirstErrorSnapshot_t first_error;
+    uint32_t raw_error_events;
+    uint32_t raw_ne_events;
+    uint32_t raw_fe_events;
+    uint32_t raw_ore_events;
+    uint32_t raw_pe_events;
+} BSP_Jy61_UartRuntimeDiag_t;
+#endif
 
 /**
  * Account one HAL_UART_ErrorCallback for huart3. The total increments once;
@@ -76,6 +125,15 @@ ErrorCode_e BSP_Jy61_Uart_GetError(void);
  * critical section. No HAL calls or blocking work occur inside the section.
  */
 ErrorCode_e BSP_Jy61_Uart_GetStats(BSP_Jy61_UartStats_t *stats);
+
+#if JY61_DIAG_ENABLE
+/**
+ * Copy a coherent runtime register evidence snapshot under a short PRIMASK
+ * critical section. NULL returns ERR_INVALID_PARAM. No register or HAL access
+ * occurs in this getter.
+ */
+ErrorCode_e BSP_Jy61_Uart_GetRuntimeDiag(BSP_Jy61_UartRuntimeDiag_t *diag);
+#endif
 
 /**
  * Disable the dedicated receiver and remove its HAL configuration. Intended for

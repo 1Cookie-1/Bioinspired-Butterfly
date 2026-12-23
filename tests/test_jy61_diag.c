@@ -74,6 +74,23 @@ static void expect_four(const char *values, const char *stats,
     TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], recovery, strlen(recovery)) == 0);
 }
 
+static void expect_with_extra(const char *values, const char *stats,
+                             const char *errors, const char *recovery,
+                             const char *extra)
+{
+    size_t offset = strlen(values);
+    size_t total = diag_size(values, stats, errors, recovery) + strlen(extra);
+    TEST_ASSERT_EQ_INT(fake_usart1_tx_captured_count, total);
+    TEST_ASSERT(memcmp(fake_usart1_tx_captured, values, offset) == 0);
+    TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], stats, strlen(stats)) == 0);
+    offset += strlen(stats);
+    TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], errors, strlen(errors)) == 0);
+    offset += strlen(errors);
+    TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], recovery, strlen(recovery)) == 0);
+    offset += strlen(recovery);
+    TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], extra, strlen(extra)) == 0);
+}
+
 static void clear_debug_capture(void)
 {
     fake_uart1_reset_capture();
@@ -105,6 +122,22 @@ static const char VALID_RECOVERY[] =
 static const char VALID_STATS[] =
     "IMU Valid=1 Stale=0 ChecksumErrors=0 UartErrors=0 Overflow=0\r\n";
 
+static const char CFG_LINES[] =
+    "IMU CFG PCLK1=36000000 BAUD=9600 WORD=00000000 STOP=00000000 "
+    "PARITY=00000000 MODE=0000000C FLOW=00000000 OVER=00000000\r\n"
+    "IMU CFGREG BRR=00000EA6 CR1=0000200C CR2=00000000 CR3=00000000 "
+    "RCCCR=03030083 RCCCFGR=0000001A CRH=444444B4\r\n";
+
+static const char RAW_FIRST_ORE[] =
+    "IMU RAW FIRST SR=00000008 CR1=0000200C CR2=00000000 CR3=00000000 "
+    "CRH=444444B4 IDR=0000FFFF\r\n"
+    "IMU RAW ERR EVENTS=1 NE=0 FE=0 ORE=1 PE=0\r\n";
+
+static const char RAW_FIRST_COMBINED[] =
+    "IMU RAW FIRST SR=0000002F CR1=0000200C CR2=00000000 CR3=00000000 "
+    "CRH=444444B4 IDR=0000FFFF\r\n"
+    "IMU RAW ERR EVENTS=2 NE=2 FE=1 ORE=1 PE=1\r\n";
+
 static void test_valid_data_and_all_required_fields(void)
 {
     AttitudeSnapshot_t snapshot;
@@ -114,8 +147,9 @@ static void test_valid_data_and_all_required_fields(void)
     TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(1000U, &snapshot), ERR_OK);
     TEST_ASSERT_EQ_INT(snapshot.valid, 1);
     Jy61Diag_Poll(1000U);
-    drain_diag(1000U, diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY));
-    expect_four(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY);
+    drain_diag(1000U, diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY)
+                     + strlen(CFG_LINES));
+    expect_with_extra(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY, CFG_LINES);
     TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
     TEST_ASSERT_EQ_INT(fake_uart_rx_callback_calls, 0);
     TEST_ASSERT_EQ_INT(fake_uart_nvic_enabled, 0);
@@ -139,8 +173,9 @@ static void test_invalid_incomplete_data_is_reported_not_valid(void)
             "IMU Valid=0 Stale=1 ChecksumErrors=0 UartErrors=0 Overflow=0\r\n";
         static const char recovery[] =
             "IMU Recovery recoveries=0 recovery_failures=0 rx_received=11 rx_restart_failures=0\r\n";
-        drain_diag(2000U, diag_size(values, stats, ZERO_CLASSES, recovery));
-        expect_four(values, stats, ZERO_CLASSES, recovery);
+        drain_diag(2000U, diag_size(values, stats, ZERO_CLASSES, recovery)
+                         + strlen(CFG_LINES));
+        expect_with_extra(values, stats, ZERO_CLASSES, recovery, CFG_LINES);
     }
     clear_debug_capture();
 }
@@ -150,8 +185,9 @@ static void test_stale_data_keeps_values_but_reports_invalid_stale(void)
     fixture_reset();
     send_valid_triplet(1000U);
     Jy61Diag_Poll(1000U);
-    drain_diag(1000U, diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY));
-    expect_four(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY);
+    drain_diag(1000U, diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY)
+                     + strlen(CFG_LINES));
+    expect_with_extra(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY, CFG_LINES);
     clear_debug_capture();
 
     /* Age 251 ms exceeds the attitude timeout; stored values remain visible. */
@@ -207,8 +243,16 @@ static void test_error_statistics_checksum_uart_and_overflow(void)
             "IMU Errors FE=0 NE=0 ORE=1 PE=0\r\n";
         static const char recovery[] =
             "IMU Recovery recoveries=1 recovery_failures=0 rx_received=139 rx_restart_failures=0\r\n";
-        drain_diag(103U, diag_size(values, stats, errors, recovery));
-        expect_four(values, stats, errors, recovery);
+        drain_diag(103U, diag_size(values, stats, errors, recovery)
+                         + strlen(CFG_LINES) + strlen(RAW_FIRST_ORE));
+        expect_with_extra(values, stats, errors, recovery,
+                          "IMU CFG PCLK1=36000000 BAUD=9600 WORD=00000000 STOP=00000000 "
+                          "PARITY=00000000 MODE=0000000C FLOW=00000000 OVER=00000000\r\n"
+                          "IMU CFGREG BRR=00000EA6 CR1=0000200C CR2=00000000 CR3=00000000 "
+                          "RCCCR=03030083 RCCCFGR=0000001A CRH=444444B4\r\n"
+                          "IMU RAW FIRST SR=00000008 CR1=0000200C CR2=00000000 CR3=00000000 "
+                          "CRH=444444B4 IDR=0000FFFF\r\n"
+                          "IMU RAW ERR EVENTS=1 NE=0 FE=0 ORE=1 PE=0\r\n");
     }
     clear_debug_capture();
 }
@@ -252,9 +296,74 @@ static void test_combined_callback_classes_recovery_and_io_error_output(void)
         TEST_ASSERT_EQ_INT(service_stats.rx_received, 1U);
         TEST_ASSERT_EQ_INT(service_stats.rx_restart_failures, 0U);
         Jy61Diag_Poll(4000U);
-        drain_diag(4000U, diag_size(values, stats, errors, recovery));
-        expect_four(values, stats, errors, recovery);
+        drain_diag(4000U, diag_size(values, stats, errors, recovery)
+                         + strlen(CFG_LINES) + strlen(RAW_FIRST_COMBINED));
+        expect_with_extra(values, stats, errors, recovery,
+                          "IMU CFG PCLK1=36000000 BAUD=9600 WORD=00000000 STOP=00000000 "
+                          "PARITY=00000000 MODE=0000000C FLOW=00000000 OVER=00000000\r\n"
+                          "IMU CFGREG BRR=00000EA6 CR1=0000200C CR2=00000000 CR3=00000000 "
+                          "RCCCR=03030083 RCCCFGR=0000001A CRH=444444B4\r\n"
+                          "IMU RAW FIRST SR=0000002F CR1=0000200C CR2=00000000 CR3=00000000 "
+                          "CRH=444444B4 IDR=0000FFFF\r\n"
+                          "IMU RAW ERR EVENTS=2 NE=2 FE=1 ORE=1 PE=1\r\n");
     }
+    clear_debug_capture();
+}
+
+static void test_first_raw_once_and_raw_counts_low_frequency(void)
+{
+    static const char zero_values[] =
+        "IMU Accel(g) X=+0.000 Y=+0.000 Z=+0.000 "
+        "Gyro(dps) X=+0.00 Y=+0.00 Z=+0.00 "
+        "Roll=+0.00 Pitch=+0.00 Yaw=+0.00\r\n";
+    static const char first_ne_rx[] =
+        "IMU RAW FIRST SR=00000024 CR1=0000200C CR2=00000000 CR3=00000000 "
+        "CRH=444444B4 IDR=0000FFFF\r\n"
+        "IMU RAW ERR EVENTS=1 NE=1 FE=0 ORE=0 PE=0\r\n";
+    static const char stats1[] =
+        "IMU Valid=0 Stale=0 ChecksumErrors=0 UartErrors=1 Overflow=0\r\n";
+    static const char errors1[] = "IMU Errors FE=0 NE=1 ORE=0 PE=0\r\n";
+    static const char recovery1[] =
+        "IMU Recovery recoveries=1 recovery_failures=0 rx_received=1 rx_restart_failures=0\r\n";
+    static const char stats2[] =
+        "IMU Valid=0 Stale=0 ChecksumErrors=0 UartErrors=2 Overflow=0\r\n";
+    static const char errors2[] = "IMU Errors FE=1 NE=1 ORE=0 PE=0\r\n";
+    static const char recovery2[] =
+        "IMU Recovery recoveries=2 recovery_failures=0 rx_received=2 rx_restart_failures=0\r\n";
+    static const char raw_counts2[] =
+        "IMU RAW ERR EVENTS=2 NE=1 FE=1 ORE=0 PE=0\r\n";
+
+    fixture_reset();
+    fake_usart3_inject_rx(0x55U);
+    fake_usart3_inject_error(HAL_UART_ERROR_NE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(1000U), ERR_OK);
+    Jy61Diag_Poll(1000U);
+    drain_diag(1000U, diag_size(zero_values, stats1, errors1, recovery1)
+                     + strlen(CFG_LINES) + strlen(first_ne_rx));
+    expect_with_extra(zero_values, stats1, errors1, recovery1,
+                      "IMU CFG PCLK1=36000000 BAUD=9600 WORD=00000000 STOP=00000000 "
+                      "PARITY=00000000 MODE=0000000C FLOW=00000000 OVER=00000000\r\n"
+                      "IMU CFGREG BRR=00000EA6 CR1=0000200C CR2=00000000 CR3=00000000 "
+                      "RCCCR=03030083 RCCCFGR=0000001A CRH=444444B4\r\n"
+                      "IMU RAW FIRST SR=00000024 CR1=0000200C CR2=00000000 CR3=00000000 "
+                      "CRH=444444B4 IDR=0000FFFF\r\n"
+                      "IMU RAW ERR EVENTS=1 NE=1 FE=0 ORE=0 PE=0\r\n");
+    clear_debug_capture();
+
+    fake_usart3_inject_rx(0x52U);
+    fake_usart3_inject_error(HAL_UART_ERROR_FE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(1250U), ERR_OK);
+    Jy61Diag_Poll(1250U);
+    drain_diag(1250U, diag_size(zero_values, stats2, errors2, recovery2));
+    expect_four(zero_values, stats2, errors2, recovery2); /* no first/cfg replay */
+    clear_debug_capture();
+
+    Jy61Diag_Poll(2000U);
+    drain_diag(2000U, diag_size(zero_values, stats2, errors2, recovery2)
+                     + strlen(raw_counts2));
+    expect_with_extra(zero_values, stats2, errors2, recovery2, raw_counts2);
     clear_debug_capture();
 }
 
@@ -262,12 +371,13 @@ static void test_period_limit_and_time_wrap(void)
 {
     const TimeMs_t start = 0xFFFFFF80U; /* +200 crosses uint32 wrap */
     const size_t pair = diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY);
+    const size_t first_pair = pair + strlen(CFG_LINES);
 
     fixture_reset();
     send_valid_triplet(start);
     Jy61Diag_Poll(start); /* first call may emit immediately */
-    drain_diag(start, pair);
-    expect_four(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY);
+    drain_diag(start, first_pair);
+    expect_with_extra(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY, CFG_LINES);
     clear_debug_capture();
 
     Jy61Diag_Poll(start + (JY61_DIAG_PERIOD_MS - 1U));
@@ -289,6 +399,7 @@ static void test_debug_queue_pressure_retries_whole_frames_without_waiting(void)
 {
     const uint32_t raw_count = 32U;
     const size_t pair = diag_size(VALID_VALUES, VALID_STATS, ZERO_CLASSES, VALID_RECOVERY);
+    const size_t first_pair = pair + strlen(CFG_LINES);
     int starts_before;
 
     fixture_reset();
@@ -302,12 +413,13 @@ static void test_debug_queue_pressure_retries_whole_frames_without_waiting(void)
     TEST_ASSERT_EQ_INT(fake_usart1_tx_captured_count, 0U);
     TEST_ASSERT_EQ_INT(fake_usart1_tx_start_calls, starts_before);
 
-    for (uint32_t i = 0U; i < 2000U && fake_usart1_tx_captured_count < raw_count + pair; ++i) {
+    for (uint32_t i = 0U;
+         i < 2000U && fake_usart1_tx_captured_count < raw_count + first_pair; ++i) {
         BSP_DebugUart_IrqHandler();
         BSP_DebugUart_Poll();
         Jy61Diag_Poll(3000U);
     }
-    TEST_ASSERT_EQ_INT(fake_usart1_tx_captured_count, raw_count + pair);
+    TEST_ASSERT_EQ_INT(fake_usart1_tx_captured_count, raw_count + first_pair);
     for (uint32_t i = 0U; i < raw_count; ++i) {
         TEST_ASSERT_EQ_INT(fake_usart1_tx_captured[i], (uint8_t)'Q');
     }
@@ -324,6 +436,9 @@ static void test_debug_queue_pressure_retries_whole_frames_without_waiting(void)
         offset += strlen(ZERO_CLASSES);
         TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], VALID_RECOVERY,
                            strlen(VALID_RECOVERY)) == 0);
+        offset += strlen(VALID_RECOVERY);
+        TEST_ASSERT(memcmp(&fake_usart1_tx_captured[offset], CFG_LINES,
+                           strlen(CFG_LINES)) == 0);
     }
     clear_debug_capture();
 }
@@ -339,6 +454,7 @@ int main(void)
     test_stale_data_keeps_values_but_reports_invalid_stale();
     test_error_statistics_checksum_uart_and_overflow();
     test_combined_callback_classes_recovery_and_io_error_output();
+    test_first_raw_once_and_raw_counts_low_frequency();
     test_period_limit_and_time_wrap();
     test_debug_queue_pressure_retries_whole_frames_without_waiting();
     TEST_SUMMARY();

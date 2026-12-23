@@ -24,6 +24,9 @@ static volatile ErrorCode_e s_error;
 static volatile uint32_t s_rx_error_snapshot;
 static volatile bool s_rx_error_snapshot_valid;
 static BSP_Jy61_UartStats_t s_stats;
+#if JY61_DIAG_ENABLE
+static BSP_Jy61_UartRuntimeDiag_t s_runtime_diag;
+#endif
 
 _Static_assert(BSP_JY61_UART_READ_MAX_STALE_DISCARDS > 0U
                && BSP_JY61_UART_READ_MAX_STALE_DISCARDS
@@ -56,6 +59,45 @@ static uint16_t next_index(uint16_t index)
     return next == BSP_JY61_UART_RX_RING_SIZE ? 0U : next;
 }
 
+#if JY61_DIAG_ENABLE
+static void runtime_diag_reset(void)
+{
+    s_runtime_diag.config.valid = false;
+    s_runtime_diag.first_error.valid = false;
+    s_runtime_diag.raw_error_events = 0U;
+    s_runtime_diag.raw_ne_events = 0U;
+    s_runtime_diag.raw_fe_events = 0U;
+    s_runtime_diag.raw_ore_events = 0U;
+    s_runtime_diag.raw_pe_events = 0U;
+}
+
+static void runtime_diag_capture_config(void)
+{
+    BSP_Jy61_UartConfigSnapshot_t snapshot;
+    uint32_t primask;
+
+    snapshot.valid = true;
+    snapshot.pclk1_hz = HAL_RCC_GetPCLK1Freq();
+    snapshot.baud_rate = huart3.Init.BaudRate;
+    snapshot.word_length = huart3.Init.WordLength;
+    snapshot.stop_bits = huart3.Init.StopBits;
+    snapshot.parity = huart3.Init.Parity;
+    snapshot.mode = huart3.Init.Mode;
+    snapshot.hw_flow_ctl = huart3.Init.HwFlowCtl;
+    snapshot.over_sampling = huart3.Init.OverSampling;
+    snapshot.brr = USART3->BRR;
+    snapshot.cr1 = USART3->CR1;
+    snapshot.cr2 = USART3->CR2;
+    snapshot.cr3 = USART3->CR3;
+    snapshot.rcc_cr = RCC->CR;
+    snapshot.rcc_cfgr = RCC->CFGR;
+    snapshot.gpiob_crh = GPIOB->CRH;
+    primask = critical_enter();
+    s_runtime_diag.config = snapshot;
+    critical_exit(primask);
+}
+#endif
+
 ErrorCode_e BSP_Jy61_Uart_Init(void)
 {
     uint32_t primask;
@@ -70,6 +112,9 @@ ErrorCode_e BSP_Jy61_Uart_Init(void)
     s_error = ERR_OK;
     s_rx_error_snapshot = HAL_UART_ERROR_NONE;
     s_rx_error_snapshot_valid = false;
+#if JY61_DIAG_ENABLE
+    runtime_diag_reset();
+#endif
     critical_exit(primask);
 
     /*
@@ -94,6 +139,10 @@ ErrorCode_e BSP_Jy61_Uart_Init(void)
         return ERR_HW_FAULT;
     }
 
+#if JY61_DIAG_ENABLE
+    /* Non-ISR one-shot sample, published before enabling the USART3 vector. */
+    runtime_diag_capture_config();
+#endif
     HAL_NVIC_SetPriority(USART3_IRQn, BSP_JY61_UART_IRQ_PREEMPT_PRIORITY,
                          BSP_JY61_UART_IRQ_SUB_PRIORITY);
     primask = critical_enter();
@@ -214,6 +263,32 @@ ErrorCode_e BSP_Jy61_Uart_Service(void)
 void BSP_Jy61_Uart_IrqHandler(void)
 {
     if (!s_initialized) { return; }
+#if JY61_DIAG_ENABLE
+    uint32_t raw_sr;
+
+    /*
+     * Read SR once before HAL. SR is read-only and does not clear flags; do
+     * not touch DR here. HAL must perform its own original SR/DR sequence.
+     */
+    raw_sr = USART3->SR;
+    if ((raw_sr & (USART_SR_NE | USART_SR_FE | USART_SR_ORE | USART_SR_PE)) != 0U) {
+        ++s_runtime_diag.raw_error_events;
+        if ((raw_sr & USART_SR_NE) != 0U) { ++s_runtime_diag.raw_ne_events; }
+        if ((raw_sr & USART_SR_FE) != 0U) { ++s_runtime_diag.raw_fe_events; }
+        if ((raw_sr & USART_SR_ORE) != 0U) { ++s_runtime_diag.raw_ore_events; }
+        if ((raw_sr & USART_SR_PE) != 0U) { ++s_runtime_diag.raw_pe_events; }
+        if (!s_runtime_diag.first_error.valid) {
+            s_runtime_diag.first_error.sr = raw_sr;
+            s_runtime_diag.first_error.cr1 = USART3->CR1;
+            s_runtime_diag.first_error.cr2 = USART3->CR2;
+            s_runtime_diag.first_error.cr3 = USART3->CR3;
+            s_runtime_diag.first_error.gpiob_crh = GPIOB->CRH;
+            s_runtime_diag.first_error.gpiob_idr = GPIOB->IDR;
+            s_runtime_diag.first_error.valid = true;
+        }
+    }
+#else
+#endif
     HAL_UART_IRQHandler(&huart3);
 }
 
@@ -276,6 +351,19 @@ ErrorCode_e BSP_Jy61_Uart_GetStats(BSP_Jy61_UartStats_t *stats)
     return ERR_OK;
 }
 
+#if JY61_DIAG_ENABLE
+ErrorCode_e BSP_Jy61_Uart_GetRuntimeDiag(BSP_Jy61_UartRuntimeDiag_t *diag)
+{
+    uint32_t primask;
+
+    if (diag == NULL) { return ERR_INVALID_PARAM; }
+    primask = critical_enter();
+    *diag = s_runtime_diag;
+    critical_exit(primask);
+    return ERR_OK;
+}
+#endif
+
 ErrorCode_e BSP_Jy61_Uart_Abort(void)
 {
     ErrorCode_e result = ERR_OK;
@@ -294,6 +382,9 @@ ErrorCode_e BSP_Jy61_Uart_Abort(void)
     s_rx_epoch = 0U;
     s_rx_error_snapshot = HAL_UART_ERROR_NONE;
     s_rx_error_snapshot_valid = false;
+#if JY61_DIAG_ENABLE
+    runtime_diag_reset();
+#endif
     memset(&s_stats, 0, sizeof(s_stats));
     critical_exit(primask);
     return result;
