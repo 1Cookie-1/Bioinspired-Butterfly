@@ -1,0 +1,211 @@
+#include "test_framework.h"
+#include "bsp_jy61_uart.h"
+#include "stm32f1xx_hal.h"
+#include "usart.h"
+
+static void fresh(void)
+{
+    (void)BSP_Jy61_Uart_Abort();
+    fake_uart_reset();
+}
+
+static void receive_byte(uint8_t byte)
+{
+    fake_usart3_inject_rx(byte);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(fake_usart3_rx_callback_calls > 0, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+}
+
+static void test_uninitialized_and_init_failures(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t byte;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&byte), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(NULL), ERR_INVALID_PARAM);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_INVALID_STATE);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(NULL), ERR_INVALID_PARAM);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(fake_usart3_irq_calls, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Abort(), ERR_OK);
+
+    fresh();
+    fake_usart3_init_result = HAL_ERROR;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_init_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_it_calls, 0);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.init_failures, 1U);
+
+    /* HAL error is local; a later retry can initialize the same instance. */
+    fake_usart3_init_result = HAL_OK;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 2);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.init_failures, 1U);
+
+    fresh();
+    fake_usart3_receive_fail_remaining = 1;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_it_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_deinit_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 0);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_it_calls, 2);
+}
+
+static void test_success_rx_fifo_and_idempotence(void)
+{
+    static const uint8_t bytes[] = {0x55U, 0x51U, 0x00U, 0x80U, 0xA5U};
+    uint8_t got;
+    BSP_Jy61_UartStats_t stats;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_init_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_it_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enable_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_last_preempt_priority, 3U);
+    TEST_ASSERT_EQ_INT(fake_usart3_last_sub_priority, 0U);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_clear_calls, 1);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 1);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_abort_receive_calls, 0);
+
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    for (size_t i = 0U; i < sizeof(bytes); ++i) { receive_byte(bytes[i]); }
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_it_calls, 1 + (int)sizeof(bytes));
+    TEST_ASSERT_EQ_INT(fake_usart3_irq_calls, sizeof(bytes));
+    for (size_t i = 0U; i < sizeof(bytes); ++i) {
+        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+        TEST_ASSERT_EQ_INT(got, bytes[i]);
+    }
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, sizeof(bytes));
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 0U);
+    TEST_ASSERT_EQ_INT(stats.rx_restart_failures, 0U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+}
+
+static void test_ring_full_drops_newest_and_recovers(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+    const uint32_t effective = BSP_JY61_UART_RX_RING_SIZE - 1U;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    for (uint32_t i = 0U; i < effective; ++i) { receive_byte((uint8_t)(i ^ 0x5AU)); }
+    receive_byte(0xEEU); /* dropped, but the receiver rearms and stays live */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, effective + 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
+    for (uint32_t i = 0U; i < effective; ++i) {
+        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+        TEST_ASSERT_EQ_INT(got, (uint8_t)(i ^ 0x5AU));
+    }
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND); /* no overwrite */
+    receive_byte(0x77U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0x77U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, effective + 2U);
+}
+
+static void test_isr_rearm_failure_and_main_recovery(void)
+{
+    uint8_t got;
+    BSP_Jy61_UartStats_t stats;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    fake_usart3_receive_fail_remaining = 1;
+    fake_usart3_inject_rx(0xA1U);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(fake_usart3_rx_callback_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 0);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_restart_failures, 1U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_abort_receive_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0xA1U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    receive_byte(0xB2U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0xB2U);
+}
+
+static void test_overrun_recovery_and_retry_after_failed_rearm(void)
+{
+    uint8_t got;
+    BSP_Jy61_UartStats_t stats;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    fake_usart3_inject_error(HAL_UART_ERROR_ORE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(fake_usart3_error_callback_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 0);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+
+    /* First recovery attempt cannot rearm; state stays faulted/local and retry works. */
+    fake_usart3_receive_fail_remaining = 1;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_usart3_abort_receive_calls, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 0);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_usart3_abort_receive_calls, 2);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 2U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    receive_byte(0xC3U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0xC3U);
+}
+
+int main(void)
+{
+    test_uninitialized_and_init_failures();
+    test_success_rx_fifo_and_idempotence();
+    test_ring_full_drops_newest_and_recovers();
+    test_isr_rearm_failure_and_main_recovery();
+    test_overrun_recovery_and_retry_after_failed_rearm();
+    TEST_SUMMARY();
+}

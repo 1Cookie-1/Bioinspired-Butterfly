@@ -51,13 +51,13 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 - ARM GNU 工具链目标为 Cortex-M3 Thumb（`-mcpu=cortex-m3 -mthumb`），无浮点单元。
 - 当前时钟源为外部 HSE 8 MHz，PLL ×9 → SYSCLK 72 MHz（`HSE_VALUE = 8000000U`，与 `Config/hardware_config.h` 的 `HW_HSE_VALUE_HZ` 静态断言一致）。板上晶振已按原理图确认；旁路方式与实际频率尚未实测。核心板另有 LSE 32.768 kHz 晶振位于 PC14/PC15，本工程未启用 RTC，故不配置 LSE。
 - 当前链接脚本与启动文件按型号核对一致；实际板卡型号、芯片真伪与容量仍须实物确认。
-- CubeMX 的 GPIO/TIM3 映射集中记录于 `Config/hardware_config.h`；当前 `.ioc` 与生成代码保留 USART1/2/3。USART2（PA2/PA3，9600 8N1，RX 与响应 TX 中断共用优先级 1/0）由 `BSP_Uart_Init` 实际初始化；USART1（PA9/PA10，115200 8N1）由 `BSP_DebugUart_Init` 实际初始化为调试发送口。USART3 仍未进入用户启动链，I2C HAL 模块未启用。排针引出的引脚不代表已连接外设。
+- CubeMX的GPIO/TIM3映射集中记录于`Config/hardware_config.h`；`.ioc`保留USART1/2/3。USART2（PA2/PA3，9600 8N1，RX与响应TX共用优先级1/0）由`BSP_Uart_Init`初始化；USART1（PA9/PA10，115200 8N1）由`BSP_DebugUart_Init`作调试发送。USART3（PB10/PB11 AF，RX PB11、TX PB10，9600 8N1，优先级3/0）由`BSP_Jy61_Uart_Init`在应用初始化中启用接收；HAL全局回调只新增`huart3→JY BSP`分派，USART1/2分支不变。I2C HAL与PB6/PB7复用未启用。实际接线、模块默认配置与电平未实测；协议来源见[`JY61P_PROTOCOL.md`](JY61P_PROTOCOL.md)。
 
 ## 构建与验证状态
 
 - 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC 端 22 个可执行目标，包含阶段3真实App_Link协议/资源/UART Ticket集成、阶段2普通3/E1/T1所有权/防重放/原子预约/ID回绕、阶段1整帧UART/Ticket/generation及原有执行层回归；覆盖同步/异步、双通道单终态、S取消与E溢出、NO_SPACE重试、START_FAILED/Abort失效、饱和RX消费、故障停机后关键报告泵送及默认安全拒绝。仍全部使用主机替身；无真实 HAL、蓝牙空口、手机动作或实物安全结论。
+- PC端25个可执行目标/52场景，包含阶段4-B官方协议向量解析、USART3接收/错误恢复/隔离、姿态聚合/超时测试，以及阶段3真实App_Link协议/资源/UART Ticket、阶段2资源所有权、阶段1整帧UART及原有执行层回归。仍全部使用主机替身；无真实HAL、JY61P实物通信、蓝牙空口、手机动作或实物安全结论。
 
 ## 当前文件清单
 

@@ -84,7 +84,7 @@ HAL_StatusTypeDef MX_USART2_UART_Init(void)
 }
 /* USART3 init function */
 
-void MX_USART3_UART_Init(void)
+HAL_StatusTypeDef MX_USART3_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART3_Init 0 */
@@ -95,21 +95,19 @@ void MX_USART3_UART_Init(void)
 
   /* USER CODE END USART3_Init 1 */
   huart3.Instance = USART3;
-  huart3.Init.BaudRate = 115200;
+  /* JY61P product specification: default UART 9600 bps; application consumes RX only. */
+  huart3.Init.BaudRate = 9600;
   huart3.Init.WordLength = UART_WORDLENGTH_8B;
   huart3.Init.StopBits = UART_STOPBITS_1;
   huart3.Init.Parity = UART_PARITY_NONE;
   huart3.Init.Mode = UART_MODE_TX_RX;
   huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
   huart3.Init.OverSampling = UART_OVERSAMPLING_16;
-  if (HAL_UART_Init(&huart3) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  HAL_StatusTypeDef status = HAL_UART_Init(&huart3);
   /* USER CODE BEGIN USART3_Init 2 */
 
   /* USER CODE END USART3_Init 2 */
-
+  return status;
 }
 
 void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)

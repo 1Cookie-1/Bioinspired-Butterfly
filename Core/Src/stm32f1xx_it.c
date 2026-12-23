@@ -23,6 +23,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bsp_uart.h"
+#include "bsp_jy61_uart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -209,6 +210,11 @@ void USART2_IRQHandler(void)
 void USART1_IRQHandler(void)
 {
   BSP_DebugUart_IrqHandler();
+}
+
+void USART3_IRQHandler(void)
+{
+  BSP_Jy61_Uart_IrqHandler();
 }
 
 /* USER CODE END 1 */

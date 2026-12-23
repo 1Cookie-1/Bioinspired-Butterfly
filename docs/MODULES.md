@@ -4,12 +4,13 @@
 
 | 层/文件 | 职责与当前行为 | 状态 |
 | --- | --- | --- |
-| `Core/`、`Drivers/` | CubeMX HAL/CMSIS：启动、时钟、GPIO、TIM3、USART 配置；`MX_USART1/2_UART_Init` 返回 HAL 状态，`USART1_IRQHandler`/`USART2_IRQHandler` 仅转发各自 BSP；USART2 同一 HAL IRQ 处理 RX 与响应 TX；NVIC 由 BSP 运行时管理 | **已实现**（构建核验；USART1 输出、USART2 实物收发待测） |
+| `Core/`、`Drivers/` | CubeMX HAL/CMSIS：启动、时钟、GPIO、TIM3、USART配置；`MX_USART1/2/3_UART_Init`返回HAL状态；USART3配置9600 8N1，向量只转发独立JY61P BSP；USART1/2 IRQ/回调分支保持；I2C HAL仍未启用 | **已实现**（构建核验；USART1/2/3实物通信待测） |
 | `BSP/bsp_board/` | HAL/时钟/CubeMX 外设初始化；Super Loop 的 WFI 等待；初始化后停止 PWM | **已实现**（当前工程适配，实物待确认） |
 | `BSP/bsp_gpio/` | LED 开关/翻转，封装 HAL GPIO | **已实现**（LED 低电平有效，已按原理图确认） |
 | `BSP/bsp_time/` | 以 HAL tick 提供毫秒时间、阻塞延时 | **已实现**（依赖 Core SysTick） |
 | `BSP/bsp_pwm/` | TIM3 四通道 PWM 的停止/启动/设置脉宽；区分预装载 CCR 与有效 CCR，停止时撤销预装载，启动前提交，其他通道运行时等待自然更新而不强制 UG | **已实现**（软件替身验证；实际寄存器时序与外部关断待实物验证） |
 | `BSP/bsp_uart/` | USART2 初始化/NVIC/RX 中断/64 字节 RX 环与故障锁存；USART2 响应与 USART1 调试共用内部单字节 HAL IT 发送引擎，各 128 字节 TX 环、静态活动暂存、BUSY 重试、完成/错误回调；USART2 满/错误进入生产故障，调试满/错误只计 dropped | **已实现**（主机替身验证；真实 USART1/USART2 中断、波形、溢出和板级收发待实测） |
+| `BSP/bsp_jy61_uart/` | USART3(JY61P RX)专用单字节HAL中断接收；128项静态环实际容量127、保持未读字节、环满丢最新并计数；重挂失败/ORE等在ISR只锁存并关USART3 NVIC，主循环AbortReceive/清标志/重挂恢复；诊断统计；失败不影响USART1/2 | **主机替身验证**；实物通信/电平/波特率待测 |
 | `Modules/actuator/` | 通用注册/分发和授权、初始化、故障约束逻辑已实现；复制回调表并拒绝替换 | 通用逻辑 **已实现**；Actuator 表尚未注册具体驱动 |
 | `Modules/servo/` | 逻辑舵机 LEFT/RIGHT 映射 TIM3 CH1/CH2；每路独立运行状态，重复启动幂等且不关闭输出，停止失败保留运行状态；初始化只停止两个舵机通道 | **已实现**（PC 测试；`App_Init` 调用初始化但不启动；调度器不调用启停或写脉宽；映射与舵机参数未实物验证） |
 | `Application/app_state.*` | 五状态纯逻辑状态机（固定长度事件队列；停止回 IDLE，故障锁存仅复位清除） | **已实现**（有 PC 测试） |
@@ -18,6 +19,8 @@
 | `Modules/protocol/command_parser.*` | 纯逻辑有界 ASCII 流式行解析：最多 32 命令字符，LF/CRLF、P/L/R/B/S、uint32_t 十进制检查、空/未知/多余/非法/溢出错误、超长丢弃到 LF 后恢复；只输出意图和值，无 HAL/Servo/Actuator 依赖 | **已实现并通过 PC 测试**；不执行任何舵机动作 |
 | `Modules/servo_control/servo_control.*` | 专用双通道执行管理：安全范围门控、预设有效目标、不启动于未预设、左右独立、非阻塞批量启动 Poll、S 停两路、启停/设值失败锁存并回同步；不直接访问 HAL/PWM | **已实现并通过主机测试**；生产安全范围默认禁用，实际动作未验收 |
 | `Modules/response/response_resources.*` | 独立于App_Link的响应资源管理器：普通槽3、紧急槽E1、终态槽T1硬隔离，固定32字节载荷；原子预约普通槽+T+非零16位事务ID；显式BSP结果驱动的所有权、Token generation/state校验、旧Token拒绝、E溢出计数、ID回绕跳过存活ID；另提供紧急结果两阶段预约/填写。纯主循环、无HAL/字符串/动态内存 | **已实现并通过主机测试**；阶段3已接入App_Link，仍仅主循环 |
+| `Modules/jy61/` | JY61P/WIT标准二进制字节流解析：0x55头、11字节、低8位累加校验、有符号小端16位、只对0x51/0x52/0x53换算g、°/s、°，未知合法类型计数不更新；坏校验后重扫已收集后缀恢复同步；无HAL/时间/动态内存/ISR依赖 | **已实现并通过PC协议向量测试**；非实物抓包 |
+| `Application/attitude_service.*` | `App_Init`初始化、`App_Loop`每轮最多消费32字节并推进解析；独立三组收帧时间，全部在250ms内才valid；超时/错误/环满清除新鲜度，保留最后值供诊断且valid=false/stale=true；初始化/接收故障局部可重试、不进入App/UART2故障边界；只读快照与统计 | **主机替身验证**；未接姿态控制、未实物验证 |
 | `Application/app_link.*` | 阶段3响应适配：保留UART消费/调试镜像/Parser；PONG与ERR保持；L/R/B先原子预约普通槽+T+ID并检查执行状态，再调用ServoControl并映射REJECTED/ACCEPTED/STARTED/PENDING/FAILED；S始终StopAll、旧pending取消与E结果；Ticket完成/失效后释放资源；普通资源满持续消费RX并丢弃非动作回复/未执行动作，记录统计；Servo故障后非阻塞有界泵送关键终态。 | **已实现并通过主机测试**；默认安全禁用不变、无实物确认；普通饱和可静默UNKNOWN、不保证发送期限 |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |

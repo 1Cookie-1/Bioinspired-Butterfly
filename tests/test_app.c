@@ -50,6 +50,8 @@ ErrorCode_e App_Scheduler_Init(void)
 }
 ErrorCode_e App_Scheduler_Run(void) { ++sched_run_calls; return run_result; }
 void App_Link_Init(void) {}
+ErrorCode_e AttitudeService_Init(void) { return ERR_OK; }
+ErrorCode_e AttitudeService_Poll(TimeMs_t now_ms) { (void)now_ms; return ERR_OK; }
 ErrorCode_e App_Link_Poll(void) { ++link_calls; return link_result; }
 ErrorCode_e App_Link_Service(void) { return ERR_OK; }
 void App_Link_NotifyServoFault(ErrorCode_e reason) { (void)reason; }

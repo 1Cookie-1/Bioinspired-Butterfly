@@ -20,7 +20,7 @@ typedef struct {
     uint8_t ChannelState[4];    /* 0 = READY, 1 = BUSY, as used by PWM_Start */
 } TIM_HandleTypeDef;
 
-typedef struct { uint32_t unused; } USART_TypeDef;
+typedef struct { uint32_t SR; uint32_t DR; } USART_TypeDef;
 
 typedef struct {
     USART_TypeDef *Instance;
@@ -30,7 +30,7 @@ typedef struct {
     uint16_t TxXferCount;
 } UART_HandleTypeDef;
 
-typedef enum { USART1_IRQn = 37, USART2_IRQn = 38 } IRQn_Type;
+typedef enum { USART1_IRQn = 37, USART2_IRQn = 38, USART3_IRQn = 39 } IRQn_Type;
 
 #define HAL_UART_ERROR_NONE 0U
 #define HAL_UART_ERROR_PE   0x01U
@@ -43,10 +43,13 @@ extern TIM_HandleTypeDef htim3;
 extern bool fake_clock_enabled;
 extern USART_TypeDef fake_usart2_regs;
 extern USART_TypeDef fake_usart1_regs;
+extern USART_TypeDef fake_usart3_regs;
 extern UART_HandleTypeDef huart1;
 extern UART_HandleTypeDef huart2;
+extern UART_HandleTypeDef huart3;
 #define USART2 (&fake_usart2_regs)
 #define USART1 (&fake_usart1_regs)
+#define USART3 (&fake_usart3_regs)
 #define FAKE_UART_STATE_READY      0x20U
 #define FAKE_UART_STATE_BUSY_TX    0x21U
 
@@ -146,6 +149,34 @@ extern int fake_uart_receive_fail_remaining;
 void fake_uart_reset(void);
 void fake_uart_inject_rx(uint8_t byte);
 void fake_uart_inject_error(uint32_t error_code);
+
+/* Dedicated USART3 JY61P receive model. */
+extern int fake_usart3_mx_init_calls;
+extern int fake_usart3_hal_init_calls;
+extern int fake_usart3_receive_it_calls;
+extern int fake_usart3_abort_receive_calls;
+extern int fake_usart3_deinit_calls;
+extern int fake_usart3_irq_calls;
+extern int fake_usart3_rx_callback_calls;
+extern int fake_usart3_error_callback_calls;
+extern int fake_usart3_nvic_enable_calls;
+extern int fake_usart3_nvic_disable_calls;
+extern int fake_usart3_nvic_clear_calls;
+extern bool fake_usart3_nvic_enabled;
+extern bool fake_usart3_receive_armed;
+extern uint32_t fake_usart3_last_preempt_priority;
+extern uint32_t fake_usart3_last_sub_priority;
+extern HAL_StatusTypeDef fake_usart3_init_result;
+extern HAL_StatusTypeDef fake_usart3_abort_result;
+extern int fake_usart3_receive_fail_remaining;
+void fake_usart3_inject_rx(uint8_t byte);
+void fake_usart3_inject_error(uint32_t error_code);
+void fake_usart3_reset_rx_state(void);
+#define __HAL_UART_CLEAR_OREFLAG(__HANDLE__) do { \
+    volatile uint32_t fake_uart_sr = (__HANDLE__)->Instance->SR; \
+    volatile uint32_t fake_uart_dr = (__HANDLE__)->Instance->DR; \
+    (void)fake_uart_sr; (void)fake_uart_dr; \
+} while (0)
 
 #define FAKE_UART1_TX_CAPTURE_CAPACITY 512U
 extern int fake_usart1_mx_init_calls;

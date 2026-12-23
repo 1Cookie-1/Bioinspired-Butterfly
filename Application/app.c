@@ -7,6 +7,7 @@
 #include "bsp_pwm.h"
 #include "bsp_uart.h"
 #include "app_link.h"
+#include "attitude_service.h"
 #include "servo.h"
 #include "servo_control.h"
 #include "actuator.h"
@@ -78,6 +79,8 @@ ErrorCode_e App_Init(void)
     result = BSP_DebugUart_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_DEBUG_INIT, result); }
     App_Link_Init();
+    /* Sensor is auxiliary: init failure stays local and is retryable, never aborts UART1/2. */
+    (void)AttitudeService_Init();
     result = BSP_Time_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_TIME_INIT, result); }
     result = BSP_Gpio_Init();
@@ -121,6 +124,8 @@ ErrorCode_e App_Loop(void)
     if (ServoControl_GetFault() != ERR_OK) {
         return servo_fault_drain(ServoControl_GetFault());
     }
+    /* Bounded USART3 consumption; sensor faults do not latch the actuator fault boundary. */
+    (void)AttitudeService_Poll(BSP_Time_GetMs());
     if (App_State_Get() == APP_STATE_ERROR) {
         return init_failed(App_State_GetFault().source, App_State_GetFault().code);
     }

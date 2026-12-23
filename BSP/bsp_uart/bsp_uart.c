@@ -3,6 +3,7 @@
  * @brief   USART2 中断双向收发、USART1 调试非阻塞发送及各自错误隔离。
  */
 #include "bsp_uart.h"
+#include "bsp_jy61_uart.h"
 #include "stm32f1xx_hal.h"
 #include "usart.h"
 #include <stdbool.h>
@@ -463,6 +464,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
     uint16_t next;
 
+    if (huart == &huart3) {
+        BSP_Jy61_Uart_OnRxComplete();
+        return;
+    }
     if (huart != &huart2 || !rx_valid()) { return; }
     next = (uint16_t)(s_rx_head + 1U);
     if (next == BSP_UART_RX_RING_SIZE) { next = 0U; }
@@ -483,6 +488,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart == &huart2) {
         latch_rx_error(ERR_HW_FAULT);
+    } else if (huart == &huart3) {
+        BSP_Jy61_Uart_OnError();
     } else if (huart == &huart1 && s_debug_tx.initialized) {
         tx_latch_error(&s_debug_tx, ERR_HW_FAULT);
     }

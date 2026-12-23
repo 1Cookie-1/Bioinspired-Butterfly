@@ -4,7 +4,9 @@
 
 已依据核心板原理图核实：HSE 8 MHz 晶振连接 OSC_IN/OSC_OUT（PD0/PD1）；板载 LED 为 PC13、低电平点亮；SWD 为 PA13(SWDIO)/PA14(SWCLK)；SW1 为 NRST 复位按键；LSE 32.768 kHz 晶振位于 PC14/PC15（本工程未启用 RTC，故不配置 LSE）。USART1(PA9/PA10)、I2C1(PB6/PB7)、TIM3(PA6/PA7/PB0/PB1)、USB(PA11/PA12) 及 PA15/PB15 仅引出至排针，不代表已连接传感器/执行器/外设。当前阶段不包含经硬件验证的电机/舵机闭环、传感器、遥控器或控制算法实现；`Modules/servo` 提供逻辑舵机到 TIM3 单通道的映射、每路运行状态、启停和脉宽接口。`App_Init` 在 PWM BSP 成功后调用 `ServoControl_Init`，经 `Servo_Init` 准备并停止两路，不自动启动；专用 `ServoControl` 层在安全范围已确认且收到合法 L/R/B/S 时管理预设、启动、更新、停止与失败回锁存。安全范围默认未确认，生产固件实际舵机动作保持禁用；TIM3/PSC/ARR/PA6/PA7 未改，实物舵机安全参数仍未确认。
 
-USART2（PA2/PA3，9600 8N1）已接入 `App_Init → BSP_Uart_Init`：NVIC 中断接收单字节到 64 字节环形缓冲，主循环 `App_Link_Poll` 有界取走并累计诊断计数。原始字节继续复制到独立 USART1 USB-TTL 调试队列；同一字节喂入最多 32 命令字符的有界行解析器，LF/CRLF 成行后识别 `P`、`L数字`、`R数字`、`B数字`、`S`，经原 USART2 128 字节非阻塞发送队列回复 `PONG`、`OK,PARSED`、`ERR,COMMAND` 或 `ERR,PARAM`（每个响应以 CRLF 结束）。`App_Link` 只把解析结果交给 `ServoControl`，由它检查 `Config/servo_safety_config.h` 中的人工确认安全范围并调用 Servo：默认 `SERVO_SAFETY_RANGE_ENABLED=0`，L/R/B 全部拒绝且不改 PWM；S 仍实际停止两路，P 永不控制舵机。范围启用后 L/R/B 先预设有效目标再非阻塞启动，等待自然更新通过主循环 Poll 推进，不忙等；启停/设值失败锁存故障并尽力停两路，App 通过 `APP_FAULT_SERVO_EXEC` 进入故障停机。`OK,PARSED` 始终只表示语法已解析，不保证动作被安全策略接受、已执行或舵机到位。未把 500–2500 us 或 1500 us 填作已验证安全范围；真实蓝牙/USB-TTL/舵机动作与板级通信尚未验证，没有 USART3/JY61P、姿态闭环或飞行控制。
+USART2（PA2/PA3，9600 8N1）由`BSP_Uart_Init`运行：NVIC中断接收单字节到64字节环，主循环`App_Link_Poll`有界消费并镜像到USART1调试TX。当前响应为固定词表`PONG`、`ERR,COMMAND`、`ERR,PARAM`及经资源/Ticket管理的`REJECTED/ACCEPTED/STARTED/PENDING/FAILED/STOPPED/CANCELED`；旧`OK,PARSED`已不再发送。`App_Link`只把动作交`ServoControl`，安全范围默认`SERVO_SAFETY_RANGE_ENABLED=0`，L/R/B被明确拒绝且不改PWM；S仍停两路。范围启用后先预设再非阻塞启动，故障锁存并尽力停两路。真实蓝牙/USB-TTL/舵机动作与板级通信尚未验证。
+
+阶段4-B新增独立USART3接收（PB11 RX/PB10 TX映射，9600 8N1）：`BSP_Jy61_Uart`只做中断单字节接收/固定环/重挂与错误锁存恢复，`Modules/jy61`纯C校验11字节0x55帧并换算三轴加速度(g)、角速度(°/s)、角度(°)，`AttitudeService`在主循环最多每轮取32字节并维护250ms三组新鲜度/超时与统计。字段、校验与来源见[`docs/JY61P_PROTOCOL.md`](docs/JY61P_PROTOCOL.md)。USART3异常不终止USART1/2；姿态数据仅可读快照，未接姿态闭环/舵机/飞控，尚未上电验证真实模块。
 
 详细架构、模块状态、待核实硬件事项和构建步骤见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/MODULES.md`](docs/MODULES.md)、[`docs/HARDWARE_TODO.md`](docs/HARDWARE_TODO.md)、[`docs/BUILD_GUIDE.md`](docs/BUILD_GUIDE.md)。
 

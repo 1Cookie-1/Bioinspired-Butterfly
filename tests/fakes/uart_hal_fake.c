@@ -5,8 +5,29 @@
 
 USART_TypeDef fake_usart1_regs;
 USART_TypeDef fake_usart2_regs;
+USART_TypeDef fake_usart3_regs;
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart3;
+
+int fake_usart3_mx_init_calls;
+int fake_usart3_hal_init_calls;
+int fake_usart3_receive_it_calls;
+int fake_usart3_abort_receive_calls;
+int fake_usart3_deinit_calls;
+int fake_usart3_irq_calls;
+int fake_usart3_rx_callback_calls;
+int fake_usart3_error_callback_calls;
+int fake_usart3_nvic_enable_calls;
+int fake_usart3_nvic_disable_calls;
+int fake_usart3_nvic_clear_calls;
+bool fake_usart3_nvic_enabled;
+bool fake_usart3_receive_armed;
+uint32_t fake_usart3_last_preempt_priority;
+uint32_t fake_usart3_last_sub_priority;
+HAL_StatusTypeDef fake_usart3_init_result;
+HAL_StatusTypeDef fake_usart3_abort_result;
+int fake_usart3_receive_fail_remaining;
 
 int fake_uart_mx_init_calls;
 int fake_uart_hal_init_calls;
@@ -62,6 +83,20 @@ static bool s_rx_pending;
 static uint8_t s_rx_pending_byte;
 static uint32_t s_error_pending;
 static uint32_t s_tx_error_pending;
+static uint8_t *s_jy_rx_ptr;
+static uint16_t s_jy_rx_count;
+static bool s_jy_rx_pending;
+static uint8_t s_jy_rx_pending_byte;
+static uint32_t s_jy_error_pending;
+
+void fake_usart3_reset_rx_state(void)
+{
+    s_jy_rx_ptr = NULL;
+    s_jy_rx_count = 0U;
+    s_jy_rx_pending = false;
+    s_jy_rx_pending_byte = 0U;
+    s_jy_error_pending = 0U;
+}
 
 void fake_uart1_reset_capture(void)
 {
@@ -93,8 +128,10 @@ void fake_uart_reset(void)
 {
     memset(&fake_usart1_regs, 0, sizeof(fake_usart1_regs));
     memset(&fake_usart2_regs, 0, sizeof(fake_usart2_regs));
+    memset(&fake_usart3_regs, 0, sizeof(fake_usart3_regs));
     memset(&huart1, 0, sizeof(huart1));
     memset(&huart2, 0, sizeof(huart2));
+    memset(&huart3, 0, sizeof(huart3));
     fake_uart_mx_init_calls = 0;
     fake_uart_hal_init_calls = 0;
     fake_uart_deinit_calls = 0;
@@ -119,6 +156,26 @@ void fake_uart_reset(void)
     s_rx_pending = false;
     s_rx_pending_byte = 0U;
     s_error_pending = 0U;
+    s_tx_error_pending = 0U;
+    fake_usart3_mx_init_calls = 0;
+    fake_usart3_hal_init_calls = 0;
+    fake_usart3_receive_it_calls = 0;
+    fake_usart3_abort_receive_calls = 0;
+    fake_usart3_deinit_calls = 0;
+    fake_usart3_irq_calls = 0;
+    fake_usart3_rx_callback_calls = 0;
+    fake_usart3_error_callback_calls = 0;
+    fake_usart3_nvic_enable_calls = 0;
+    fake_usart3_nvic_disable_calls = 0;
+    fake_usart3_nvic_clear_calls = 0;
+    fake_usart3_nvic_enabled = false;
+    fake_usart3_receive_armed = false;
+    fake_usart3_last_preempt_priority = UINT32_MAX;
+    fake_usart3_last_sub_priority = UINT32_MAX;
+    fake_usart3_init_result = HAL_OK;
+    fake_usart3_abort_result = HAL_OK;
+    fake_usart3_receive_fail_remaining = 0;
+    fake_usart3_reset_rx_state();
 
     fake_usart1_mx_init_calls = 0;
     fake_usart1_hal_init_calls = 0;
@@ -144,6 +201,17 @@ void fake_uart_inject_error(uint32_t error_code)
     s_error_pending |= error_code;
 }
 
+void fake_usart3_inject_rx(uint8_t byte)
+{
+    s_jy_rx_pending_byte = byte;
+    s_jy_rx_pending = true;
+}
+
+void fake_usart3_inject_error(uint32_t error_code)
+{
+    s_jy_error_pending |= error_code;
+}
+
 void fake_uart1_inject_error(uint32_t error_code)
 {
     s_tx_error_pending |= error_code;
@@ -164,8 +232,24 @@ HAL_StatusTypeDef MX_USART2_UART_Init(void)
     return HAL_UART_Init(&huart2);
 }
 
+HAL_StatusTypeDef MX_USART3_UART_Init(void)
+{
+    ++fake_usart3_mx_init_calls;
+    huart3.Instance = USART3;
+    return HAL_UART_Init(&huart3);
+}
+
 HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
 {
+    if (huart == &huart3) {
+        ++fake_usart3_hal_init_calls;
+        if (fake_usart3_init_result == HAL_OK) {
+            huart->Instance = USART3;
+            huart->ErrorCode = HAL_UART_ERROR_NONE;
+            huart->gState = FAKE_UART_STATE_READY;
+        }
+        return fake_usart3_init_result;
+    }
     if (huart == &huart2) {
         ++fake_uart_hal_init_calls;
         if (fake_uart_init_result == HAL_OK) {
@@ -189,6 +273,14 @@ HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
 
 HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)
 {
+    if (huart == &huart3) {
+        ++fake_usart3_deinit_calls;
+        huart->Instance = NULL;
+        fake_usart3_receive_armed = false;
+        s_jy_rx_ptr = NULL;
+        s_jy_rx_count = 0U;
+        return HAL_OK;
+    }
     if (huart != &huart2) { return HAL_ERROR; }
     ++fake_uart_deinit_calls;
     huart->Instance = NULL;
@@ -199,6 +291,21 @@ HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)
 
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)
 {
+    if (huart == &huart3) {
+        ++fake_usart3_receive_it_calls;
+        if (fake_usart3_receive_fail_remaining > 0) {
+            --fake_usart3_receive_fail_remaining;
+            return HAL_ERROR;
+        }
+        if (fake_usart3_receive_armed || pData == NULL || Size != 1U) {
+            return HAL_ERROR;
+        }
+        s_jy_rx_ptr = pData;
+        s_jy_rx_count = Size;
+        fake_usart3_receive_armed = true;
+        huart->ErrorCode = HAL_UART_ERROR_NONE;
+        return HAL_OK;
+    }
     if (huart != &huart2) { return HAL_ERROR; }
     ++fake_uart_receive_it_calls;
     if (fake_uart_receive_fail_remaining > 0) {
@@ -265,6 +372,16 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t 
 
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart)
 {
+    if (huart == &huart3) {
+        ++fake_usart3_abort_receive_calls;
+        fake_usart3_receive_armed = false;
+        s_jy_rx_ptr = NULL;
+        s_jy_rx_count = 0U;
+        if (fake_usart3_abort_result == HAL_OK) {
+            huart->ErrorCode = HAL_UART_ERROR_NONE;
+        }
+        return fake_usart3_abort_result;
+    }
     if (huart != &huart2) { return HAL_ERROR; }
     ++fake_uart_abort_calls;
     fake_uart_receive_armed = false;
@@ -288,6 +405,35 @@ HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart)
 
 void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
 {
+    if (huart == &huart3) {
+        ++fake_usart3_irq_calls;
+        if (s_jy_rx_pending && fake_usart3_receive_armed
+            && s_jy_rx_ptr != NULL && s_jy_rx_count > 0U) {
+            *s_jy_rx_ptr = s_jy_rx_pending_byte;
+            --s_jy_rx_count;
+            s_jy_rx_pending = false;
+            if (s_jy_rx_count == 0U) {
+                fake_usart3_receive_armed = false;
+                s_jy_rx_ptr = NULL;
+                ++fake_usart3_rx_callback_calls;
+                HAL_UART_RxCpltCallback(huart);
+            }
+        }
+        if (s_jy_error_pending != 0U) {
+            huart->ErrorCode |= s_jy_error_pending;
+            if ((s_jy_error_pending & HAL_UART_ERROR_ORE) != 0U) {
+                fake_usart3_receive_armed = false;
+                s_jy_rx_ptr = NULL;
+                s_jy_rx_count = 0U;
+            }
+            ++fake_usart3_error_callback_calls;
+            HAL_UART_ErrorCallback(huart);
+            s_jy_error_pending = 0U;
+            s_jy_rx_pending = false;
+            return;
+        }
+        return;
+    }
     if (huart == &huart1) {
         ++fake_usart1_tx_irq_calls;
         if (s_tx_error_pending != 0U) {
@@ -365,6 +511,9 @@ void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t Sub
     } else if (IRQn == USART1_IRQn) {
         fake_usart1_last_preempt_priority = PreemptPriority;
         fake_usart1_last_sub_priority = SubPriority;
+    } else if (IRQn == USART3_IRQn) {
+        fake_usart3_last_preempt_priority = PreemptPriority;
+        fake_usart3_last_sub_priority = SubPriority;
     }
 }
 
@@ -376,6 +525,9 @@ void HAL_NVIC_EnableIRQ(IRQn_Type IRQn)
     } else if (IRQn == USART1_IRQn) {
         ++fake_usart1_nvic_enable_calls;
         fake_usart1_nvic_enabled = true;
+    } else if (IRQn == USART3_IRQn) {
+        ++fake_usart3_nvic_enable_calls;
+        fake_usart3_nvic_enabled = true;
     }
 }
 
@@ -387,6 +539,9 @@ void HAL_NVIC_DisableIRQ(IRQn_Type IRQn)
     } else if (IRQn == USART1_IRQn) {
         ++fake_usart1_nvic_disable_calls;
         fake_usart1_nvic_enabled = false;
+    } else if (IRQn == USART3_IRQn) {
+        ++fake_usart3_nvic_disable_calls;
+        fake_usart3_nvic_enabled = false;
     }
 }
 
@@ -396,5 +551,7 @@ void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn)
         ++fake_uart_nvic_clear_calls;
     } else if (IRQn == USART1_IRQn) {
         ++fake_usart1_nvic_clear_calls;
+    } else if (IRQn == USART3_IRQn) {
+        ++fake_usart3_nvic_clear_calls;
     }
 }

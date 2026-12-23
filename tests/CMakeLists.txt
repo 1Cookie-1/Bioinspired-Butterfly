@@ -24,6 +24,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/actuator
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/protocol
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/response
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/jy61
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo
     ${CMAKE_CURRENT_SOURCE_DIR}/../Modules/servo_control
     ${CMAKE_CURRENT_SOURCE_DIR}/../Config
@@ -32,6 +33,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_pwm
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_time
     ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_uart
+    ${CMAKE_CURRENT_SOURCE_DIR}/../BSP/bsp_jy61_uart
 )
 
 add_executable(test_error_code test_error_code.c ../Common/error_code.c)
@@ -100,7 +102,7 @@ add_executable(test_servo_command_integration test_servo_command_integration.c
     ../Application/app_link.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
-    ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
+    ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_servo_command_integration BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 target_compile_definitions(test_servo_command_integration PRIVATE
     SERVO_SAFETY_RANGE_ENABLED=1U
@@ -114,7 +116,7 @@ target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 add_test(NAME test_servo COMMAND test_servo)
 
 add_executable(test_bsp_uart test_bsp_uart.c
-    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_bsp_uart BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
 
@@ -122,7 +124,7 @@ add_executable(test_app_link test_app_link.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
-    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_link COMMAND test_app_link)
 
@@ -130,22 +132,22 @@ add_executable(test_uart_debug test_uart_debug.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
-    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_uart_debug BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_debug COMMAND test_uart_debug)
 
 add_executable(test_uart_echo test_uart_echo.c
-    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_uart_echo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_uart_echo COMMAND test_uart_echo)
 
 add_executable(test_bsp_uart_frame test_bsp_uart_frame.c
-    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_bsp_uart_frame BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_bsp_uart_frame COMMAND test_bsp_uart_frame)
 
 add_executable(test_bsp_uart_frame_wrap test_bsp_uart_frame.c
-    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/uart_hal_fake.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_bsp_uart_frame_wrap BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 target_compile_definitions(test_bsp_uart_frame_wrap PRIVATE
     BSP_UART_TX_INITIAL_COMPLETED=0xFFFFFFF0U)
@@ -159,7 +161,7 @@ add_executable(test_app_protocol test_app_protocol.c
     fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
-    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c)
+    fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
 target_include_directories(test_app_protocol BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_app_protocol COMMAND test_app_protocol)
 
@@ -169,3 +171,18 @@ add_executable(test_common_and_app test_common_and_app.c
 foreach(scenario normal queue_fault external_fault actuator_fault uart_fault)
     add_test(NAME test_common_and_app_${scenario} COMMAND test_common_and_app ${scenario})
 endforeach()
+
+add_executable(test_jy61_protocol test_jy61_protocol.c ../Modules/jy61/jy61_protocol.c)
+add_test(NAME test_jy61_protocol COMMAND test_jy61_protocol)
+
+add_executable(test_bsp_jy61_uart test_bsp_jy61_uart.c
+    fakes/uart_hal_fake.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_bsp_jy61_uart BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_bsp_jy61_uart COMMAND test_bsp_jy61_uart)
+
+add_executable(test_attitude_service test_attitude_service.c
+    fakes/uart_hal_fake.c ../Application/attitude_service.c
+    ../Modules/jy61/jy61_protocol.c ../Common/common_time.c
+    ../BSP/bsp_jy61_uart/bsp_jy61_uart.c ../BSP/bsp_uart/bsp_uart.c)
+target_include_directories(test_attitude_service BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_attitude_service COMMAND test_attitude_service)
