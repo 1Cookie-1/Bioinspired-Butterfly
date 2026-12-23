@@ -16,12 +16,12 @@ int main(void)
     };
     uint32_t completed;
 
-    /* USART1 HAL 初始化失败：向应用返回错误，不使能 NVIC，写字节只计入 dropped。 */
+    /* Void MX wrapper runs HAL init; non-READY postcondition rejects startup. */
     fake_uart_reset();
     fake_debug_init_result = HAL_ERROR;
     TEST_ASSERT_EQ_INT(BSP_DebugUart_Init(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(fake_usart1_mx_init_calls, 1);
-    TEST_ASSERT_EQ_INT(fake_usart1_hal_init_calls, 0);
+    TEST_ASSERT_EQ_INT(fake_usart1_hal_init_calls, 1);
     TEST_ASSERT_EQ_INT(fake_usart1_nvic_enable_calls, 0);
     TEST_ASSERT_EQ_INT(fake_usart1_nvic_enabled, 0);
     TEST_ASSERT_EQ_INT(BSP_DebugUart_GetError(), ERR_HW_FAULT);

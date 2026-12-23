@@ -177,7 +177,9 @@ ErrorCode_e BSP_Uart_Init(void)
     s_error = ERR_OK;
     tx_reset(&s_uart_tx, s_tx_buffer, BSP_UART_TX_CAPACITY, &huart2, USART2_IRQn);
 
-    if (MX_USART2_UART_Init() != HAL_OK) {
+    /* CubeMX MX_USART2_UART_Init is void and handles HAL init failure itself. */
+    MX_USART2_UART_Init();
+    if (huart2.gState != HAL_UART_STATE_READY) {
         s_error = ERR_HW_FAULT;
         return ERR_HW_FAULT;
     }
@@ -410,7 +412,9 @@ ErrorCode_e BSP_DebugUart_Init(void)
     tx_reset(&s_debug_tx, s_debug_tx_buffer, BSP_DEBUG_UART_TX_CAPACITY,
              &huart1, USART1_IRQn);
 
-    if (MX_USART1_UART_Init() != HAL_OK) {
+    /* CubeMX MX_USART1_UART_Init is void and handles HAL init failure itself. */
+    MX_USART1_UART_Init();
+    if (huart1.gState != HAL_UART_STATE_READY) {
         s_debug_tx.error = ERR_HW_FAULT;
         return ERR_HW_FAULT;
     }

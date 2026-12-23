@@ -43,7 +43,7 @@ static void test_uninitialized_and_init_failures(void)
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.init_failures, 1U);
 
-    /* HAL error is local; a later retry can initialize the same instance. */
+    /* Host fake returns to BSP after HAL error; a later call can initialize. */
     fake_usart3_init_result = HAL_OK;
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_usart3_mx_init_calls, 2);

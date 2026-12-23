@@ -72,7 +72,13 @@ ErrorCode_e BSP_Jy61_Uart_Init(void)
     s_rx_error_snapshot_valid = false;
     critical_exit(primask);
 
-    if (MX_USART3_UART_Init() != HAL_OK) {
+    /*
+     * CubeMX's generated MX_USART3_UART_Init is void: it handles HAL_UART_Init
+     * failure via Error_Handler and returns only after success. Check the HAL
+     * postcondition rather than inventing a return value or changing its API.
+     */
+    MX_USART3_UART_Init();
+    if (huart3.gState != HAL_UART_STATE_READY) {
         stats_increment(&s_stats.init_failures);
         primask = critical_enter();
         s_error = ERR_HW_FAULT;

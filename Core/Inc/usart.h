@@ -42,9 +42,9 @@ extern UART_HandleTypeDef huart3;
 
 /* USER CODE END Private defines */
 
-HAL_StatusTypeDef MX_USART1_UART_Init(void);
-HAL_StatusTypeDef MX_USART2_UART_Init(void);
-HAL_StatusTypeDef MX_USART3_UART_Init(void);
+void MX_USART1_UART_Init(void);
+void MX_USART2_UART_Init(void);
+void MX_USART3_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
 
@@ -55,3 +55,4 @@ HAL_StatusTypeDef MX_USART3_UART_Init(void);
 #endif
 
 #endif /* __USART_H__ */
+

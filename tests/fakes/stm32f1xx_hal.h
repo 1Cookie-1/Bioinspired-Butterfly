@@ -52,6 +52,8 @@ extern UART_HandleTypeDef huart3;
 #define USART3 (&fake_usart3_regs)
 #define FAKE_UART_STATE_READY      0x20U
 #define FAKE_UART_STATE_BUSY_TX    0x21U
+/* Production checks the real HAL state constant; the Fake uses the same value. */
+#define HAL_UART_STATE_READY       FAKE_UART_STATE_READY
 
 /* Call accounting and explicit failure injection for the BSP tests. */
 extern int fake_pwm_starts;

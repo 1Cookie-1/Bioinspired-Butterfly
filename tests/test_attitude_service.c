@@ -276,6 +276,7 @@ static void test_init_failure_retries_without_global_fault(void)
 
     (void)BSP_Jy61_Uart_Abort();
     fake_uart_reset();
+    /* Fake HAL returns non-READY; BSP rejects it without entering HAL receive. */
     fake_usart3_init_result = HAL_ERROR;
     TEST_ASSERT_EQ_INT(AttitudeService_Init(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);

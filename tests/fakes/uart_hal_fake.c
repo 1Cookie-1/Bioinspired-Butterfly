@@ -245,26 +245,25 @@ void fake_uart1_inject_error(uint32_t error_code)
     s_tx_error_pending |= error_code;
 }
 
-HAL_StatusTypeDef MX_USART1_UART_Init(void)
+void MX_USART1_UART_Init(void)
 {
     ++fake_usart1_mx_init_calls;
     huart1.Instance = USART1;
-    if (fake_debug_init_result != HAL_OK) { return fake_debug_init_result; }
-    return HAL_UART_Init(&huart1);
+    (void)HAL_UART_Init(&huart1);
 }
 
-HAL_StatusTypeDef MX_USART2_UART_Init(void)
+void MX_USART2_UART_Init(void)
 {
     ++fake_uart_mx_init_calls;
     huart2.Instance = USART2;
-    return HAL_UART_Init(&huart2);
+    (void)HAL_UART_Init(&huart2);
 }
 
-HAL_StatusTypeDef MX_USART3_UART_Init(void)
+void MX_USART3_UART_Init(void)
 {
     ++fake_usart3_mx_init_calls;
     huart3.Instance = USART3;
-    return HAL_UART_Init(&huart3);
+    (void)HAL_UART_Init(&huart3);
 }
 
 HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)

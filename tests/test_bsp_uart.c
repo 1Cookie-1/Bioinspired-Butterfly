@@ -23,7 +23,11 @@ int main(void)
     TEST_ASSERT_EQ_INT(BSP_Uart_Abort(), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_uart_abort_calls, 0);
 
-    /* MX_USART2_UART_Init 返回 HAL_ERROR：启动失败，不挂接接收、不使能 IRQ。 */
+    /*
+     * CubeMX MX wrapper is void. Fake HAL init reports HAL_ERROR and leaves
+     * gState non-READY; BSP's postcondition check rejects startup without
+     * arming receive or enabling IRQ.
+     */
     fresh_case();
     fake_uart_init_result = HAL_ERROR;
     TEST_ASSERT_EQ_INT(BSP_Uart_Init(), ERR_HW_FAULT);
