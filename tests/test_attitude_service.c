@@ -345,6 +345,170 @@ static void test_usart1_usart2_untouched_by_sensor_traffic(void)
     }
 }
 
+static void inject_bytes(const uint8_t *bytes, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        fake_usart3_inject_rx(bytes[i]);
+        BSP_Jy61_Uart_IrqHandler();
+    }
+}
+
+static void test_partial_frame_overflow_cannot_bridge_into_valid_frame(void)
+{
+    static const uint8_t partial[2] = {0x55U, 0x51U};
+    /* Valid 0x53 frame: angle=45,-45,90 deg. Its first 9 bytes also complete
+     * the abandoned [55 51] prefix as a checksum-valid acceleration frame. */
+    static const uint8_t angle_break_vector[11] = {
+        0x55U, 0x53U, 0x00U, 0x20U, 0x00U, 0xE0U,
+        0x00U, 0x40U, 0x8EU, 0x00U, 0x76U
+    };
+    AttitudeSnapshot_t snapshot;
+    AttitudeServiceStats_t stats;
+    int16_t accel[3] = {16384, -16384, 8192};       /* 8,-8,4 g */
+    int16_t gyro[3] = {4096, -4096, 0};             /* 250,-250,0 deg/s */
+    int16_t zero[3] = {0, 0, 0};
+    int16_t fresh_accel[3] = {-16384, 16384, -8192}; /* -8,8,-4 g */
+    int16_t fresh_gyro[3] = {-2048, 2048, 1024};      /* -125,125,62.5 */
+
+    fresh();
+    send_frame(0x51U, accel);
+    send_frame(0x52U, gyro);
+    send_frame(0x53U, zero);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(10U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(10U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(10U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 1);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+
+    /* Parser now holds a genuine incomplete [header,type] candidate. */
+    inject_bytes(partial, sizeof(partial));
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(20U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(20U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 1);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+
+    /* Busy main: 127 queued bytes, ending in another header/type prefix. */
+    for (uint32_t i = 0U; i < (BSP_JY61_UART_RX_RING_SIZE - 3U); ++i) {
+        fake_usart3_inject_rx(0x00U);
+        BSP_Jy61_Uart_IrqHandler();
+    }
+    inject_bytes(&partial[0], 1U);
+    inject_bytes(&partial[1], 1U);
+    fake_usart3_inject_rx(0xEEU); /* 128th byte overflows: explicit stream break */
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+
+    /* Snapshot notices an ISR-published loss even before the next Poll. */
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(25U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 0);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 1);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, 0);
+    TEST_ASSERT_EQ_INT(snapshot.timestamp_ms, 10U);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+
+    /* Poll handles the epoch change: reset partial candidate and drop old epoch. */
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(30U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, BSP_JY61_UART_RX_RING_SIZE - 1U);
+    TEST_ASSERT_EQ_INT(stats.checksum_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.noise_bytes, 0U);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(30U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 0);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 1);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, 0);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+    TEST_ASSERT(near(snapshot.acceleration_g[0], 8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[1], -8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[2], 4.0f));
+
+    /* One complete legal post-break angle frame must be parsed normally. */
+    inject_bytes(angle_break_vector, sizeof(angle_break_vector));
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(40U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(40U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 4U);
+    TEST_ASSERT_EQ_INT(snapshot.timestamp_ms, 40U);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 0);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, ATTITUDE_GROUP_ANGLE);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 1);
+    TEST_ASSERT(near(snapshot.roll_deg, 45.0f));
+    TEST_ASSERT(near(snapshot.pitch_deg, -45.0f));
+    TEST_ASSERT(near(snapshot.yaw_deg, 90.0f));
+    /* The abandoned acceleration prefix must NOT have consumed this frame. */
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 4U); /* no bogus extra accel frame */
+    TEST_ASSERT(near(snapshot.acceleration_g[0], 8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[1], -8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[2], 4.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[0], 250.0f));
+
+    /* New valid acceleration/gyro complete a fresh, correct attitude sample. */
+    send_frame(0x51U, fresh_accel);
+    send_frame(0x52U, fresh_gyro);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(50U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(50U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 1);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 0);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, ATTITUDE_GROUP_ALL);
+    TEST_ASSERT_EQ_INT(snapshot.timestamp_ms, 50U);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 6U);
+    TEST_ASSERT(near(snapshot.acceleration_g[0], -8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[1], 8.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[2], -4.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[0], -125.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[1], 125.0f));
+}
+
+static void test_multiple_overflows_reset_each_break_and_recover(void)
+{
+    AttitudeSnapshot_t snapshot;
+    AttitudeServiceStats_t stats;
+    int16_t accel[3] = {4096, 0, -4096};
+    int16_t gyro[3] = {0, 2048, 0};
+    int16_t angle[3] = {8192, -4096, 16384};
+
+    fresh();
+    for (uint32_t i = 0U; i < (BSP_JY61_UART_RX_RING_SIZE - 1U); ++i) {
+        fake_usart3_inject_rx((uint8_t)i);
+        BSP_Jy61_Uart_IrqHandler();
+    }
+    for (uint32_t i = 1U; i <= 5U; ++i) {
+        fake_usart3_inject_rx((uint8_t)(0xA0U + i));
+        BSP_Jy61_Uart_IrqHandler();
+    }
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(10U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 0);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, 0);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(10U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 5U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 5U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, BSP_JY61_UART_RX_RING_SIZE - 1U);
+    TEST_ASSERT_EQ_INT(stats.checksum_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.noise_bytes, 0U);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 0U);
+
+    send_frame(0x51U, accel);
+    send_frame(0x52U, gyro);
+    send_frame(0x53U, angle);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(20U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(20U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(20U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 1);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 0);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+    TEST_ASSERT_EQ_INT(snapshot.timestamp_ms, 20U);
+    TEST_ASSERT(near(snapshot.acceleration_g[0], 2.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[2], -2.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[1], 125.0f));
+    TEST_ASSERT(near(snapshot.roll_deg, 45.0f));
+    TEST_ASSERT(near(snapshot.pitch_deg, -22.5f));
+    TEST_ASSERT(near(snapshot.yaw_deg, 90.0f));
+    TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 5U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, BSP_JY61_UART_RX_RING_SIZE - 1U);
+}
+
 int main(void)
 {
     test_commit_partial_frames_then_valid_and_timeout();
@@ -352,6 +516,8 @@ int main(void)
     test_bounded_poll_and_receive_overflow_invalidates();
     test_uart_error_recovery_invalidates_then_new_frames_restore();
     test_init_failure_retries_without_global_fault();
+    test_partial_frame_overflow_cannot_bridge_into_valid_frame();
+    test_multiple_overflows_reset_each_break_and_recover();
     test_usart1_usart2_untouched_by_sensor_traffic();
     TEST_SUMMARY();
 }

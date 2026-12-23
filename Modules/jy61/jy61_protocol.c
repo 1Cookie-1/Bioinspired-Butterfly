@@ -11,6 +11,13 @@ void Jy61_Parser_Init(Jy61_Parser_t *parser)
     memset(parser, 0, sizeof(*parser));
 }
 
+void Jy61_Parser_DiscardPartial(Jy61_Parser_t *parser)
+{
+    if (parser == NULL) { return; }
+    memset(parser->buffer, 0, sizeof(parser->buffer));
+    parser->count = 0U;
+}
+
 static int16_t decode_le16(const uint8_t *bytes)
 {
     uint16_t raw = (uint16_t)bytes[0] | (uint16_t)((uint16_t)bytes[1] << 8U);

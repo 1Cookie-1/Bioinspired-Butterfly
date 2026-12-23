@@ -42,8 +42,8 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
 ## 实现边界
 
 - `BSP/bsp_jy61_uart`：独立USART3，128项环（一个空位，实际可存127字节），中断仅收
-  单字节、写环、重挂单字节HAL接收。错误时只关闭USART3中断，主循环恢复；不调用
-  USART2的Abort/错误锁存，也不改变USART1发送。
+  单字节、写带流epoch标签的环项、重挂单字节HAL接收。错误时只关闭USART3中断，
+  主循环恢复；不调用USART2的Abort/错误锁存，也不改变USART1发送。
 - `Modules/jy61`：无HAL纯字节流解析，只接受校验和正确的0x51/0x52/0x53产出工程值。
 - `Application/attitude_service`：单条应用快照。三组数据分别记录收帧时间，只有三组
   都在250ms设计时限内（包含边界）才`valid=true`；超时或通信错误时保留最后数值供
@@ -54,3 +54,39 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
 
 全部测试向量由上述已确认的字段与公式构造，属于协议软件测试，不是从实际模块采集
 的真实数据。尚未上电、测量逻辑电平/波特率、确认实物固件为默认配置或完成通信验证。
+
+## 接收断点与并发策略（R1）
+
+- 环形项含字节与该写入时刻的`data_loss_epoch`。ISR在环满丢字节、HAL接收错误或
+  单字节重挂失败时递增epoch；epoch是数据流断点的显式通知。主循环检测到epoch变化
+  即`Jy61_Parser_DiscardPartial`放弃不完整候选并清除三组新鲜度，不把断点前的字节
+  与断点后的字节合成帧。
+- `BSP_Jy61_Uart_ReadByte`只返回当前epoch字节；队列中旧epoch前缀由主循环丢弃并
+  计`rx_stale_discarded`。丢弃旧字节和读取一个新字节的共享索引操作在短PRIMASK
+  临界区内完成，循环逐项释放中断。即使后续字节已入环，也不会越过断点。
+- 共享写者：USART3 ISR是`rx_head`、环项/标签和epoch的唯一运行期写者；主循环是
+  `rx_tail`唯一运行期写者。初始化/Abort由主循环在USART3 IRQ禁用且保存PRIMASK的
+  短临界区内复位。`s_initialized`、`s_error`和共享索引使用volatile，错误为单字读。
+- 统计`rx_received/rx_overflow_drops/rx_restart_failures/uart_errors`由ISR在本身
+  不可被主循环打断的上下文中递增；主循环的统计递增（恢复尝试/成功/失败、
+  初始化失败、旧epoch丢弃）用保存/恢复PRIMASK的短临界区。`GetStats`在同一临界区
+  复制整个结构并读取epoch，因此多字段快照一致。临界区不含HAL调用、阻塞、解析或
+  浮点；HAL AbortReceive/Receive_IT/DeInit均在临界区外。
+- `AttitudeService`自身状态和解析统计仅主循环写；它使用BSP的一致快照检测epoch。
+  `GetSnapshot`若发现ISR已发布新epoch但尚未Poll，也立即返回`valid=false`。
+
+## STM32F1 HAL 1.1.10初始化失败复核（R1）
+
+- `Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal.c:58-65`：HAL版本1.1.10。
+- 同目录`stm32f1xx_hal_uart.c:354-423`的`HAL_UART_Init`对非空句柄先运行（宏启用时回调）
+  `HAL_UART_MspInit`，再置`gState=BUSY`、配置并使能外设，最后令`gState/RxState=READY`、
+  `ErrorCode=NONE`并返回`HAL_OK`。源码中唯一`return HAL_ERROR`是`huart==NULL`；
+  MSP返回void，不向`HAL_UART_Init`报告失败。本项目传`&huart3`，正常不会进入失败返回。
+- `BSP_Jy61_Uart_Init`保留对HAL状态返回值的防御性检查（便于Fake注入/未来HAL变化），
+  但没有为不存在的非空HAL_Init失败路径额外调用DeInit，也未更改现有清理顺序。
+- 同文件`HAL_UART_DeInit`（672-709）禁用外设、调用MSP DeInit，令
+  `gState/RxState=RESET`并解锁；后续`HAL_UART_Init`遇到RESET会重新执行MSP初始化。
+  `UART_Start_Receive_IT`（3236-3257）由`HAL_UART_Receive_IT`调用，在合法初始化后设置接收状态并返回HAL_OK。
+  若接收启动异常失败，现有BSP调用`HAL_UART_DeInit`后返回错误；HAL状态已回到RESET，
+  时钟/GPIO已撤销，因此下次重试可完整重新初始化。上述为源码契约核验，主机Fake的失败注入
+  仅验证软件分支，不是对真实HAL错误时序的硬件验证。

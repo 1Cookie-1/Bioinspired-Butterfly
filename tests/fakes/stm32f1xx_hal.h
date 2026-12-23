@@ -122,10 +122,13 @@ void HAL_NVIC_EnableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn);
 
-/* Host stand-ins for the Cortex-M interrupt-mask intrinsics used by short critical sections. */
-static inline uint32_t __get_PRIMASK(void) { return 0U; }
-static inline void __disable_irq(void) {}
-static inline void __set_PRIMASK(uint32_t primask) { (void)primask; }
+/* Host model for the Cortex-M PRIMASK intrinsics used by short critical sections. */
+extern bool fake_irq_masked;
+extern int fake_irq_disable_calls;
+extern int fake_irq_restore_calls;
+uint32_t __get_PRIMASK(void);
+void __disable_irq(void);
+void __set_PRIMASK(uint32_t primask);
 
 extern int fake_uart_mx_init_calls;
 extern int fake_uart_hal_init_calls;
@@ -169,6 +172,7 @@ extern uint32_t fake_usart3_last_sub_priority;
 extern HAL_StatusTypeDef fake_usart3_init_result;
 extern HAL_StatusTypeDef fake_usart3_abort_result;
 extern int fake_usart3_receive_fail_remaining;
+extern int fake_usart3_hal_calls_while_masked;
 void fake_usart3_inject_rx(uint8_t byte);
 void fake_usart3_inject_error(uint32_t error_code);
 void fake_usart3_reset_rx_state(void);

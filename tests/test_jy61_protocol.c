@@ -189,11 +189,59 @@ static void test_truncated_dropped_and_embedded_header_resync(void)
     }
 }
 
+static void test_discard_partial_preserves_stats_and_blocks_cross_break_frame(void)
+{
+    Jy61_Parser_t p;
+    Jy61_Frame_t f;
+    int16_t a[4] = {16384, -16384, 32768 / 2, 0};
+    uint8_t ba[11], bb[11];
+    /*
+     * Prefix 55 51 followed by the first 9 bytes of this valid 0x53 frame would
+     * also have a valid checksum and look like an acceleration frame. The parser
+     * must be explicitly cut at the loss boundary so it never forms that frame.
+     */
+    uint8_t angle_then_prefix_candidate[11] = {
+        0x55, 0x53, 0x00, 0x20, 0x00, 0xE0, 0x00, 0x40, 0x8E, 0x00, 0x76
+    };
+
+    Jy61_Parser_Init(&p);
+    make_frame(0x51U, a, ba);
+    make_frame(0x51U, a, bb);
+    feed_array(&p, ba, 10U, NULL, NULL);
+    TEST_ASSERT_EQ_INT(p.count, 10U);
+    TEST_ASSERT_EQ_INT(p.stats.checksum_errors, 0U);
+    Jy61_Parser_DiscardPartial(&p);
+    TEST_ASSERT_EQ_INT(p.count, 0U);
+    TEST_ASSERT_EQ_INT(p.buffer[0], 0U);
+    TEST_ASSERT_EQ_INT(p.buffer[10], 0U);
+    /* The old tail cannot complete a frame; the next complete frame is intact. */
+    feed_array(&p, &ba[10], 1U, &f, NULL);
+    TEST_ASSERT_EQ_INT(p.stats.supported_frames, 0U);
+    TEST_ASSERT_EQ_INT(p.stats.checksum_errors, 0U);
+    feed_array(&p, angle_then_prefix_candidate, 11U, &f, NULL);
+    TEST_ASSERT_EQ_INT(p.stats.supported_frames, 1U);
+    TEST_ASSERT_EQ_INT(f.kind, JY61_FRAME_ANGLE);
+    TEST_ASSERT(near(f.value[0], 45.0f));
+    TEST_ASSERT(near(f.value[1], -45.0f));
+    TEST_ASSERT(near(f.value[2], 90.0f));
+
+    /* Cumulative parser stats are not reset by a stream-boundary discard. */
+    feed_array(&p, ba, 11U, &f, NULL);
+    TEST_ASSERT_EQ_INT(p.stats.supported_frames, 2U);
+    Jy61_Parser_DiscardPartial(&p);
+    TEST_ASSERT_EQ_INT(p.count, 0U);
+    TEST_ASSERT_EQ_INT(p.stats.supported_frames, 2U);
+    TEST_ASSERT_EQ_INT(p.stats.checksum_errors, 0U);
+    Jy61_Parser_DiscardPartial(NULL);
+    Jy61_Parser_Init(NULL);
+}
+
 int main(void)
 {
     test_single_frame_units();
     test_fragmented_and_back_to_back();
     test_checksum_noise_unsupported_and_resync();
     test_truncated_dropped_and_embedded_header_resync();
+    test_discard_partial_preserves_stats_and_blocks_cross_break_frame();
     TEST_SUMMARY();
 }

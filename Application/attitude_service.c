@@ -95,12 +95,11 @@ static void commit_frame(const Jy61_Frame_t *frame, TimeMs_t now_ms)
     }
 }
 
-static void note_bsp_fault(const BSP_Jy61_UartStats_t *stats)
+static void note_bsp_state(const BSP_Jy61_UartStats_t *stats)
 {
-    if (stats->uart_errors != s_last_bsp_stats.uart_errors
-        || stats->rx_overflow_drops != s_last_bsp_stats.rx_overflow_drops
-        || stats->rx_restart_failures != s_last_bsp_stats.rx_restart_failures
-        || stats->recoveries != s_last_bsp_stats.recoveries) {
+    if (stats->data_loss_epoch != s_last_bsp_stats.data_loss_epoch) {
+        /* The epoch is an explicit stream break: never complete a cross-gap frame. */
+        Jy61_Parser_DiscardPartial(&s_parser);
         clear_freshness();
     }
     s_last_bsp_stats = *stats;
@@ -139,9 +138,10 @@ ErrorCode_e AttitudeService_Poll(TimeMs_t now_ms)
 
     result = BSP_Jy61_Uart_Service();
     (void)BSP_Jy61_Uart_GetStats(&bsp_stats);
-    note_bsp_fault(&bsp_stats);
+    note_bsp_state(&bsp_stats);
     if (result != ERR_OK) {
         s_last_transport_error = result;
+        Jy61_Parser_DiscardPartial(&s_parser);
         clear_freshness();
         return result;
     }
@@ -151,9 +151,10 @@ ErrorCode_e AttitudeService_Poll(TimeMs_t now_ms)
     for (uint32_t i = 0U; i < ATTITUDE_SERVICE_BYTE_BUDGET; ++i) {
         Jy61_Frame_t frame;
         result = BSP_Jy61_Uart_ReadByte(&byte);
-        if (result == ERR_NOT_FOUND) { return ERR_OK; }
+        if (result == ERR_NOT_FOUND) { break; }
         if (result != ERR_OK) {
             s_last_transport_error = result;
+            Jy61_Parser_DiscardPartial(&s_parser);
             clear_freshness();
             return result;
         }
@@ -162,12 +163,19 @@ ErrorCode_e AttitudeService_Poll(TimeMs_t now_ms)
             commit_frame(&frame, now_ms);
         }
     }
+    /*
+     * Catch a loss that arrived while draining. Stale bytes have already been
+     * rejected by the BSP; reset any partial candidate formed before that ISR.
+     */
+    (void)BSP_Jy61_Uart_GetStats(&bsp_stats);
+    note_bsp_state(&bsp_stats);
     return ERR_OK;
 }
 
 ErrorCode_e AttitudeService_GetSnapshot(TimeMs_t now_ms, AttitudeSnapshot_t *snapshot)
 {
     uint8_t fresh = 0U;
+    BSP_Jy61_UartStats_t bsp_stats;
     static const uint8_t groups[3] = {
         ATTITUDE_GROUP_ACCELERATION, ATTITUDE_GROUP_GYROSCOPE, ATTITUDE_GROUP_ANGLE
     };
@@ -177,11 +185,17 @@ ErrorCode_e AttitudeService_GetSnapshot(TimeMs_t now_ms, AttitudeSnapshot_t *sna
     snapshot->timestamp_ms = s_last_update_ms;
     snapshot->frame_count = s_frame_count;
     snapshot->valid_samples = s_valid_samples;
-    for (uint8_t i = 0U; i < 3U; ++i) {
-        if ((s_received_mask & groups[i]) != 0U
-            && Common_Time_ElapsedMs(now_ms, s_group_time[i])
-               <= ATTITUDE_SERVICE_TIMEOUT_MS) {
-            fresh = (uint8_t)(fresh | groups[i]);
+    (void)BSP_Jy61_Uart_GetStats(&bsp_stats);
+    if (bsp_stats.data_loss_epoch != s_last_bsp_stats.data_loss_epoch) {
+        /* Loss observed by ISR but not yet consumed by Poll: do not appear fresh. */
+        fresh = 0U;
+    } else {
+        for (uint8_t i = 0U; i < 3U; ++i) {
+            if ((s_received_mask & groups[i]) != 0U
+                && Common_Time_ElapsedMs(now_ms, s_group_time[i])
+                   <= ATTITUDE_SERVICE_TIMEOUT_MS) {
+                fresh = (uint8_t)(fresh | groups[i]);
+            }
         }
     }
     snapshot->fresh_mask = fresh;
@@ -215,6 +229,8 @@ ErrorCode_e AttitudeService_GetStats(AttitudeServiceStats_t *stats)
     stats->resyncs = parser_stats->resyncs;
     stats->uart_errors = bsp_stats.uart_errors;
     stats->rx_overflow_drops = bsp_stats.rx_overflow_drops;
+    stats->data_loss_epoch = bsp_stats.data_loss_epoch;
+    stats->rx_stale_discarded = bsp_stats.rx_stale_discarded;
     stats->rx_restart_failures = bsp_stats.rx_restart_failures;
     stats->recoveries = bsp_stats.recoveries;
     stats->init_failures = bsp_stats.init_failures;

@@ -59,12 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 37544 B (57.29%) | 12 B | 1652 B | 1536 B | 3200 B (15.62%) |
-| Release | 21172 B (32.31%) | 12 B | 1640 B | 1540 B | 3192 B (15.59%) |
+| Debug | 37936 B (57.89%) | 12 B | 2184 B | 1540 B | 3736 B (18.24%) |
+| Release | 21444 B (32.72%) | 12 B | 2176 B | 1540 B | 3728 B (18.20%) |
 
-上表为阶段4-B JY61P接收/解析/应用数据层接入后的最终 Debug/Release 固件实测值（GCC临时构建目录生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。阶段3基线为Debug 33000 B Flash/2816 B RAM、Release 18164 B Flash/2808 B RAM；本阶段分别增加4544/384 B与3008/384 B。未改变链接脚本、Heap/Stack配置、UART1/2或TIM3硬件参数。
+上表为阶段4-B-R1 JY61P断点恢复/统计同步修复后的最终Debug/Release固件实测值（GCC临时构建目录生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。R1前阶段4-B为Debug 37544 B Flash/3200 B RAM、Release 21172 B Flash/3192 B RAM；R1分别增加392/536 B与272/536 B。RAM增量主要为每环项32位epoch标签与统计/同步状态。未改变链接脚本、Heap/Stack配置、UART1/2或TIM3硬件参数。
 
-PC测试：**25个可执行目标、52个CTest场景、272104项断言全部通过（Debug与Release各实测一次）**。新增`test_jy61_protocol`66项覆盖官方协议帧构造的分段/连续/多帧、坏帧头、坏校验、不支持类型、负数/边界、截断/丢字节、噪声与重同步；`test_bsp_jy61_uart`644项覆盖USART3初始化失败/重试、单字节中断FIFO、环满丢弃最新而不覆盖、接收重挂失败主循环恢复、ORE错误恢复和USART1/2隔离；`test_attitude_service`168项覆盖三组数据聚合、单位、边界、毫秒回绕超时、坏帧不刷新、有限32字节消费、通信错误/环满失效、初始化重试和USART1/2状态不受影响。阶段1/2/3全部旧回归保持通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。测试向量由已确认协议字段/公式构造，不是实物抓包；全部为主机Fake，尚未实机验证USART3、模块固件默认配置、电平或姿态数据准确性。
+PC测试：**25个可执行目标、52个CTest场景、272312项断言全部通过（Debug与Release各实测一次）**。`test_jy61_protocol`82项新增部分帧显式丢弃/跨断点伪帧阻断；`test_bsp_jy61_uart`749项新增epoch递进、旧epoch丢弃、多次溢出恢复、短PRIMASK保存恢复及临界区内无HAL调用检查；`test_attitude_service`255项新增“部分帧→环溢出→完整合法帧”不得跨断点生成错误姿态、后续三组恢复、连续多次溢出恢复及ISR epoch尚未Poll时快照失效。R1前的协议坏帧/分段/边界、BSP初始化/错误恢复/FIFO、姿态聚合/超时/隔离等测试和阶段1/2/3旧回归全部保持通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。测试向量由已确认协议字段/公式构造，不是实物抓包；全部为主机Fake，尚未实机验证USART3、模块固件默认配置、电平或姿态数据准确性。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

@@ -20,6 +20,13 @@ extern "C" {
 typedef struct {
     uint32_t rx_received;          /* bytes delivered by HAL RX-complete */
     uint32_t rx_overflow_drops;    /* bytes discarded because the static ring was full */
+    /**
+     * Monotonic data-loss epoch since Init/Abort. Incremented in ISR context
+     * when queued bytes are dropped, the receiver reports an error, or rearm
+     * fails. A changed epoch is the explicit stream-break notification.
+     */
+    uint32_t data_loss_epoch;
+    uint32_t rx_stale_discarded;   /* tagged pre-break bytes discarded by main */
     uint32_t rx_restart_failures;  /* one-byte rearm failures observed in ISR */
     uint32_t uart_errors;          /* HAL error callbacks for USART3 */
     uint32_t recovery_attempts;
@@ -43,6 +50,11 @@ void BSP_Jy61_Uart_IrqHandler(void);
 /** Nonblocking pop: ERR_OK with byte, ERR_NOT_FOUND when empty, or error. */
 ErrorCode_e BSP_Jy61_Uart_ReadByte(uint8_t *byte);
 ErrorCode_e BSP_Jy61_Uart_GetError(void);
+
+/**
+ * Copy a coherent multi-field diagnostics snapshot with a short IRQ-masked
+ * critical section. No HAL calls or blocking work occur inside the section.
+ */
 ErrorCode_e BSP_Jy61_Uart_GetStats(BSP_Jy61_UartStats_t *stats);
 
 /**

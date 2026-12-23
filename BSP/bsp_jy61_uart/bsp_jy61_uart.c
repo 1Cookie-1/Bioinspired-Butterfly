@@ -3,13 +3,41 @@
 #include "usart.h"
 #include <string.h>
 
+/*
+ * USART3 RX ring: ISR is the sole writer of head/ring/entry epochs and the
+ * stream epoch; main is the sole writer of tail. Main resets both indices only
+ * after disabling USART3 IRQ. Entry epochs let main discard bytes that predate
+ * a loss even if later post-break bytes have already entered the ring.
+ */
 static uint8_t s_rx_byte;
-static uint8_t s_rx_ring[BSP_JY61_UART_RX_RING_SIZE];
+static volatile uint8_t s_rx_ring[BSP_JY61_UART_RX_RING_SIZE];
+static volatile uint32_t s_rx_entry_epoch[BSP_JY61_UART_RX_RING_SIZE];
 static volatile uint16_t s_rx_head;
 static volatile uint16_t s_rx_tail;
-static bool s_initialized;
+static volatile uint32_t s_rx_epoch;
+static volatile bool s_initialized;
 static volatile ErrorCode_e s_error;
 static BSP_Jy61_UartStats_t s_stats;
+
+static uint32_t critical_enter(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    return primask;
+}
+
+static void critical_exit(uint32_t primask)
+{
+    __set_PRIMASK(primask);
+}
+
+/* Main-loop only. The increment itself is atomic with respect to USART3 ISR. */
+static void stats_increment(uint32_t *counter)
+{
+    uint32_t primask = critical_enter();
+    ++*counter;
+    critical_exit(primask);
+}
 
 static uint16_t next_index(uint16_t index)
 {
@@ -19,36 +47,44 @@ static uint16_t next_index(uint16_t index)
 
 ErrorCode_e BSP_Jy61_Uart_Init(void)
 {
+    uint32_t primask;
+
     if (s_initialized) { return ERR_OK; }
     HAL_NVIC_DisableIRQ(USART3_IRQn);
     HAL_NVIC_ClearPendingIRQ(USART3_IRQn);
+    primask = critical_enter();
     s_rx_head = 0U;
     s_rx_tail = 0U;
+    s_rx_epoch = 0U;
     s_error = ERR_OK;
-    if (s_stats.uart_errors == 0U && s_stats.init_failures == 0U
-        && s_stats.rx_received == 0U && s_stats.recoveries == 0U) {
-        memset(&s_stats, 0, sizeof(s_stats));
-    }
+    critical_exit(primask);
 
     if (MX_USART3_UART_Init() != HAL_OK) {
-        ++s_stats.init_failures;
+        stats_increment(&s_stats.init_failures);
+        primask = critical_enter();
         s_error = ERR_HW_FAULT;
-        return s_error;
+        critical_exit(primask);
+        return ERR_HW_FAULT;
     }
     if (HAL_UART_Receive_IT(&huart3, &s_rx_byte, 1U) != HAL_OK) {
         (void)HAL_UART_DeInit(&huart3);
-        ++s_stats.init_failures;
+        stats_increment(&s_stats.init_failures);
+        primask = critical_enter();
         s_error = ERR_HW_FAULT;
-        return s_error;
+        critical_exit(primask);
+        return ERR_HW_FAULT;
     }
 
     HAL_NVIC_SetPriority(USART3_IRQn, BSP_JY61_UART_IRQ_PREEMPT_PRIORITY,
                          BSP_JY61_UART_IRQ_SUB_PRIORITY);
+    primask = critical_enter();
     s_initialized = true;
+    critical_exit(primask);
     HAL_NVIC_EnableIRQ(USART3_IRQn);
     return ERR_OK;
 }
 
+/* USART3 interrupt context only; no HAL blocking/parsing/float operations. */
 void BSP_Jy61_Uart_OnRxComplete(void)
 {
     uint16_t next;
@@ -57,47 +93,63 @@ void BSP_Jy61_Uart_OnRxComplete(void)
     ++s_stats.rx_received;
     next = next_index(s_rx_head);
     if (next == s_rx_tail) {
-        /* Preserve unread bytes. A corrupted partial frame is rejected by parser. */
+        /*
+         * Do not overwrite unread bytes. Advance the stream epoch so every
+         * previously queued byte becomes explicitly pre-break and is dropped
+         * by main. The new byte is the first lost byte of this break.
+         */
         ++s_stats.rx_overflow_drops;
+        ++s_rx_epoch;
     } else {
+        s_rx_entry_epoch[s_rx_head] = s_rx_epoch;
         s_rx_ring[s_rx_head] = s_rx_byte;
         s_rx_head = next;
     }
     if (HAL_UART_Receive_IT(&huart3, &s_rx_byte, 1U) != HAL_OK) {
         ++s_stats.rx_restart_failures;
+        ++s_rx_epoch;
         s_error = ERR_HW_FAULT;
         HAL_NVIC_DisableIRQ(USART3_IRQn);
     }
 }
 
+/* USART3 interrupt context only. A hardware error is also a stream break. */
 void BSP_Jy61_Uart_OnError(void)
 {
     if (!s_initialized) { return; }
     ++s_stats.uart_errors;
+    ++s_rx_epoch;
     if (s_error == ERR_OK) { s_error = ERR_HW_FAULT; }
     HAL_NVIC_DisableIRQ(USART3_IRQn);
 }
 
 ErrorCode_e BSP_Jy61_Uart_Service(void)
 {
+    uint32_t primask;
+
     if (!s_initialized) { return ERR_INVALID_STATE; }
     if (s_error == ERR_OK) { return ERR_OK; }
 
-    ++s_stats.recovery_attempts;
+    stats_increment(&s_stats.recovery_attempts);
+    /* All HAL operations are outside critical sections. */
     if (HAL_UART_AbortReceive(&huart3) != HAL_OK) {
-        ++s_stats.recovery_failures;
+        stats_increment(&s_stats.recovery_failures);
         return s_error;
     }
     __HAL_UART_CLEAR_OREFLAG(&huart3);
     if (HAL_UART_Receive_IT(&huart3, &s_rx_byte, 1U) != HAL_OK) {
-        ++s_stats.recovery_failures;
+        stats_increment(&s_stats.recovery_failures);
+        primask = critical_enter();
         s_error = ERR_HW_FAULT;
-        return s_error;
+        critical_exit(primask);
+        return ERR_HW_FAULT;
     }
-    HAL_NVIC_ClearPendingIRQ(USART3_IRQn);
-    HAL_NVIC_EnableIRQ(USART3_IRQn);
+    primask = critical_enter();
     s_error = ERR_OK;
     ++s_stats.recoveries;
+    critical_exit(primask);
+    HAL_NVIC_ClearPendingIRQ(USART3_IRQn);
+    HAL_NVIC_EnableIRQ(USART3_IRQn);
     return ERR_OK;
 }
 
@@ -109,14 +161,34 @@ void BSP_Jy61_Uart_IrqHandler(void)
 
 ErrorCode_e BSP_Jy61_Uart_ReadByte(uint8_t *byte)
 {
+    uint32_t primask;
+
     if (byte == NULL) { return ERR_INVALID_PARAM; }
     if (!s_initialized) { return ERR_INVALID_STATE; }
-    if (s_error != ERR_OK) { return s_error; }
-    if (s_rx_tail == s_rx_head) { return ERR_NOT_FOUND; }
 
-    *byte = s_rx_ring[s_rx_tail];
-    s_rx_tail = next_index(s_rx_tail);
-    return ERR_OK;
+    for (;;) {
+        primask = critical_enter();
+        if (s_error != ERR_OK) {
+            ErrorCode_e error = s_error;
+            critical_exit(primask);
+            return error;
+        }
+        if (s_rx_tail == s_rx_head) {
+            critical_exit(primask);
+            return ERR_NOT_FOUND;
+        }
+        if (s_rx_entry_epoch[s_rx_tail] != s_rx_epoch) {
+            /* Never hand a pre-break byte to the parser after a known loss. */
+            s_rx_tail = next_index(s_rx_tail);
+            ++s_stats.rx_stale_discarded;
+            critical_exit(primask);
+            continue;
+        }
+        *byte = s_rx_ring[s_rx_tail];
+        s_rx_tail = next_index(s_rx_tail);
+        critical_exit(primask);
+        return ERR_OK;
+    }
 }
 
 ErrorCode_e BSP_Jy61_Uart_GetError(void)
@@ -126,24 +198,33 @@ ErrorCode_e BSP_Jy61_Uart_GetError(void)
 
 ErrorCode_e BSP_Jy61_Uart_GetStats(BSP_Jy61_UartStats_t *stats)
 {
+    uint32_t primask;
+
     if (stats == NULL) { return ERR_INVALID_PARAM; }
+    primask = critical_enter();
     *stats = s_stats;
+    stats->data_loss_epoch = s_rx_epoch;
+    critical_exit(primask);
     return ERR_OK;
 }
 
 ErrorCode_e BSP_Jy61_Uart_Abort(void)
 {
     ErrorCode_e result = ERR_OK;
+    uint32_t primask;
 
     HAL_NVIC_DisableIRQ(USART3_IRQn);
     if (s_initialized) {
         if (HAL_UART_AbortReceive(&huart3) != HAL_OK) { result = ERR_HW_FAULT; }
         if (HAL_UART_DeInit(&huart3) != HAL_OK) { result = ERR_HW_FAULT; }
     }
+    primask = critical_enter();
     s_initialized = false;
     s_error = ERR_OK;
     s_rx_head = 0U;
     s_rx_tail = 0U;
+    s_rx_epoch = 0U;
     memset(&s_stats, 0, sizeof(s_stats));
+    critical_exit(primask);
     return result;
 }

@@ -10,6 +10,22 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 UART_HandleTypeDef huart3;
 
+bool fake_irq_masked;
+int fake_irq_disable_calls;
+int fake_irq_restore_calls;
+
+uint32_t __get_PRIMASK(void) { return fake_irq_masked ? 1U : 0U; }
+void __disable_irq(void)
+{
+    ++fake_irq_disable_calls;
+    fake_irq_masked = true;
+}
+void __set_PRIMASK(uint32_t primask)
+{
+    ++fake_irq_restore_calls;
+    fake_irq_masked = (primask & 1U) != 0U;
+}
+
 int fake_usart3_mx_init_calls;
 int fake_usart3_hal_init_calls;
 int fake_usart3_receive_it_calls;
@@ -28,6 +44,7 @@ uint32_t fake_usart3_last_sub_priority;
 HAL_StatusTypeDef fake_usart3_init_result;
 HAL_StatusTypeDef fake_usart3_abort_result;
 int fake_usart3_receive_fail_remaining;
+int fake_usart3_hal_calls_while_masked;
 
 int fake_uart_mx_init_calls;
 int fake_uart_hal_init_calls;
@@ -126,6 +143,9 @@ void fake_uart2_reset_capture(void)
 
 void fake_uart_reset(void)
 {
+    fake_irq_masked = false;
+    fake_irq_disable_calls = 0;
+    fake_irq_restore_calls = 0;
     memset(&fake_usart1_regs, 0, sizeof(fake_usart1_regs));
     memset(&fake_usart2_regs, 0, sizeof(fake_usart2_regs));
     memset(&fake_usart3_regs, 0, sizeof(fake_usart3_regs));
@@ -175,6 +195,7 @@ void fake_uart_reset(void)
     fake_usart3_init_result = HAL_OK;
     fake_usart3_abort_result = HAL_OK;
     fake_usart3_receive_fail_remaining = 0;
+    fake_usart3_hal_calls_while_masked = 0;
     fake_usart3_reset_rx_state();
 
     fake_usart1_mx_init_calls = 0;
@@ -242,6 +263,7 @@ HAL_StatusTypeDef MX_USART3_UART_Init(void)
 HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
 {
     if (huart == &huart3) {
+        if (fake_irq_masked) { ++fake_usart3_hal_calls_while_masked; }
         ++fake_usart3_hal_init_calls;
         if (fake_usart3_init_result == HAL_OK) {
             huart->Instance = USART3;
@@ -274,6 +296,7 @@ HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)
 HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)
 {
     if (huart == &huart3) {
+        if (fake_irq_masked) { ++fake_usart3_hal_calls_while_masked; }
         ++fake_usart3_deinit_calls;
         huart->Instance = NULL;
         fake_usart3_receive_armed = false;
@@ -292,6 +315,7 @@ HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)
 {
     if (huart == &huart3) {
+        if (fake_irq_masked) { ++fake_usart3_hal_calls_while_masked; }
         ++fake_usart3_receive_it_calls;
         if (fake_usart3_receive_fail_remaining > 0) {
             --fake_usart3_receive_fail_remaining;
@@ -373,6 +397,7 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, const uint8_t 
 HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *huart)
 {
     if (huart == &huart3) {
+        if (fake_irq_masked) { ++fake_usart3_hal_calls_while_masked; }
         ++fake_usart3_abort_receive_calls;
         fake_usart3_receive_armed = false;
         s_jy_rx_ptr = NULL;

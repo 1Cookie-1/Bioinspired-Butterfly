@@ -101,7 +101,7 @@ static void test_success_rx_fifo_and_idempotence(void)
     TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
 }
 
-static void test_ring_full_drops_newest_and_recovers(void)
+static void test_ring_full_marks_pre_break_stale_and_recovers(void)
 {
     BSP_Jy61_UartStats_t stats;
     uint8_t got;
@@ -117,17 +117,20 @@ static void test_ring_full_drops_newest_and_recovers(void)
     TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
     TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
     TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
-    for (uint32_t i = 0U; i < effective; ++i) {
-        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
-        TEST_ASSERT_EQ_INT(got, (uint8_t)(i ^ 0x5AU));
-    }
-    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND); /* no overwrite */
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 0U);
+    /* All unread bytes predate the loss; one pop rejects them without returning. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, effective);
     receive_byte(0x77U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
     TEST_ASSERT_EQ_INT(got, 0x77U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U);
     TEST_ASSERT_EQ_INT(stats.rx_received, effective + 2U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, effective);
 }
 
 static void test_isr_rearm_failure_and_main_recovery(void)
@@ -149,17 +152,19 @@ static void test_isr_rearm_failure_and_main_recovery(void)
     TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
     TEST_ASSERT_EQ_INT(stats.rx_restart_failures, 1U);
     TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_usart3_abort_receive_calls, 1);
     TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
     TEST_ASSERT_EQ_INT(fake_usart3_nvic_enabled, 1);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_OK);
-    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
-    TEST_ASSERT_EQ_INT(got, 0xA1U);
+    /* The byte queued before the failed rearm belongs to the broken stream. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
     TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
     TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 1U);
     receive_byte(0xB2U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
     TEST_ASSERT_EQ_INT(got, 0xB2U);
@@ -180,6 +185,7 @@ static void test_overrun_recovery_and_retry_after_failed_rearm(void)
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
 
     /* First recovery attempt cannot rearm; state stays faulted/local and retry works. */
     fake_usart3_receive_fail_remaining = 1;
@@ -195,17 +201,107 @@ static void test_overrun_recovery_and_retry_after_failed_rearm(void)
     TEST_ASSERT_EQ_INT(stats.recovery_attempts, 2U);
     TEST_ASSERT_EQ_INT(stats.recovery_failures, 1U);
     TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
     receive_byte(0xC3U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
     TEST_ASSERT_EQ_INT(got, 0xC3U);
+}
+
+static void test_multiple_overflows_advance_epoch_and_recover(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+    const uint32_t effective = BSP_JY61_UART_RX_RING_SIZE - 1U;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    for (uint32_t i = 0U; i < effective; ++i) { receive_byte((uint8_t)i); }
+    for (uint32_t i = 1U; i <= 6U; ++i) {
+        receive_byte((uint8_t)(0xE0U + i));
+        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+        TEST_ASSERT_EQ_INT(stats.data_loss_epoch, i);
+        TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, i);
+        TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+    }
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, effective);
+    for (uint8_t i = 0U; i < 3U; ++i) {
+        receive_byte((uint8_t)(0x30U + i));
+        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+        TEST_ASSERT_EQ_INT(got, (uint8_t)(0x30U + i));
+    }
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 6U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, effective + 6U + 3U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, effective);
+}
+
+static void test_stats_snapshot_critical_section_is_short_and_hal_safe(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+    int disable_before;
+    int restore_before;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    disable_before = fake_irq_disable_calls;
+    restore_before = fake_irq_restore_calls;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, disable_before + 1);
+    TEST_ASSERT_EQ_INT(fake_irq_restore_calls, restore_before + 1);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 0U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 0U);
+
+    /* Empty pop uses only a short saved-PRIMASK guard and restores it. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_calls_while_masked, 0);
+
+    receive_byte(0xA5U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0xA5U);
+
+    fake_usart3_inject_error(HAL_UART_ERROR_ORE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_calls_while_masked, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Abort(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_calls_while_masked, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 0U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
 }
 
 int main(void)
 {
     test_uninitialized_and_init_failures();
     test_success_rx_fifo_and_idempotence();
-    test_ring_full_drops_newest_and_recovers();
+    test_ring_full_marks_pre_break_stale_and_recovers();
     test_isr_rearm_failure_and_main_recovery();
     test_overrun_recovery_and_retry_after_failed_rearm();
+    test_multiple_overflows_advance_epoch_and_recover();
+    test_stats_snapshot_critical_section_is_short_and_hal_safe();
     TEST_SUMMARY();
 }

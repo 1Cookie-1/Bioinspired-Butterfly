@@ -58,6 +58,12 @@ typedef struct {
 void Jy61_Parser_Init(Jy61_Parser_t *parser);
 
 /**
+ * Discard only an incomplete stream candidate after an upstream data-loss
+ * boundary. Statistics remain cumulative. Safe with NULL; does not emit data.
+ */
+void Jy61_Parser_DiscardPartial(Jy61_Parser_t *parser);
+
+/**
  * Feed one byte. A valid supported frame updates frame and returns JY61_FEED_FRAME.
  * Other return values leave frame untouched. A bad checksum never locks the parser:
  * bytes already collected after a possible embedded header are reconsidered.
