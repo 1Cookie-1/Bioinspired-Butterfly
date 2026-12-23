@@ -30,11 +30,25 @@ typedef struct {
     uint32_t rx_stale_discarded;   /* tagged pre-break bytes discarded by main */
     uint32_t rx_restart_failures;  /* one-byte rearm failures observed in ISR */
     uint32_t uart_errors;          /* HAL error callbacks for USART3 */
+    uint32_t fe_errors;            /* callbacks with HAL_UART_ERROR_FE set */
+    uint32_t ne_errors;            /* callbacks with HAL_UART_ERROR_NE set */
+    uint32_t ore_errors;           /* callbacks with HAL_UART_ERROR_ORE set */
+    uint32_t pe_errors;            /* callbacks with HAL_UART_ERROR_PE set */
     uint32_t recovery_attempts;
     uint32_t recovery_failures;
     uint32_t recoveries;
     uint32_t init_failures;
 } BSP_Jy61_UartStats_t;
+
+/**
+ * Account one HAL_UART_ErrorCallback for huart3. The total increments once;
+ * each set FE/NE/ORE/PE bit increments its own counter independently. All
+ * counters use defined uint32 modulo-2^32 wrap. Pure helper, no HAL calls:
+ * ISR calls it directly under its exclusive execution context; test code may
+ * supply a local stats object. NULL stats is ignored.
+ */
+void BSP_Jy61_Uart_RecordHalError(BSP_Jy61_UartStats_t *stats,
+                                  uint32_t hal_error_code);
 
 /** Initialize USART3 exactly once; repeated calls on a live instance are harmless. */
 ErrorCode_e BSP_Jy61_Uart_Init(void);

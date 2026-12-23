@@ -228,10 +228,17 @@ ErrorCode_e AttitudeService_GetStats(AttitudeServiceStats_t *stats)
     stats->noise_bytes = parser_stats->noise_bytes;
     stats->resyncs = parser_stats->resyncs;
     stats->uart_errors = bsp_stats.uart_errors;
+    stats->fe_errors = bsp_stats.fe_errors;
+    stats->ne_errors = bsp_stats.ne_errors;
+    stats->ore_errors = bsp_stats.ore_errors;
+    stats->pe_errors = bsp_stats.pe_errors;
     stats->rx_overflow_drops = bsp_stats.rx_overflow_drops;
     stats->data_loss_epoch = bsp_stats.data_loss_epoch;
     stats->rx_stale_discarded = bsp_stats.rx_stale_discarded;
+    stats->rx_received = bsp_stats.rx_received;
     stats->rx_restart_failures = bsp_stats.rx_restart_failures;
+    stats->recovery_attempts = bsp_stats.recovery_attempts;
+    stats->recovery_failures = bsp_stats.recovery_failures;
     stats->recoveries = bsp_stats.recoveries;
     stats->init_failures = bsp_stats.init_failures;
     return ERR_OK;

@@ -47,10 +47,17 @@ typedef struct {
     uint32_t noise_bytes;
     uint32_t resyncs;
     uint32_t uart_errors;
+    uint32_t fe_errors;
+    uint32_t ne_errors;
+    uint32_t ore_errors;
+    uint32_t pe_errors;
     uint32_t rx_overflow_drops;
     uint32_t data_loss_epoch;
     uint32_t rx_stale_discarded;
+    uint32_t rx_received;
     uint32_t rx_restart_failures;
+    uint32_t recovery_attempts;
+    uint32_t recovery_failures;
     uint32_t recoveries;
     uint32_t init_failures;
 } AttitudeServiceStats_t;

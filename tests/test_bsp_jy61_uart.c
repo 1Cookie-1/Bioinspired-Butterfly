@@ -185,6 +185,10 @@ static void test_overrun_recovery_and_retry_after_failed_rearm(void)
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetError(), ERR_HW_FAULT);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
     TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
 
     /* First recovery attempt cannot rearm; state stays faulted/local and retry works. */
@@ -275,6 +279,10 @@ static void test_stats_snapshot_critical_section_is_short_and_hal_safe(void)
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
     TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
     TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
@@ -292,6 +300,10 @@ static void test_stats_snapshot_critical_section_is_short_and_hal_safe(void)
     TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
     TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 0U);
     TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
 }
 
 static int s_adversarial_hook_calls;
@@ -366,6 +378,123 @@ static void test_readbyte_stale_budget_bounds_work_under_repeated_refill(void)
     TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
 }
 
+static void test_hal_error_bits_are_classified_independently_with_modular_wrap(void)
+{
+    BSP_Jy61_UartStats_t stats;
+
+    memset(&stats, 0, sizeof(stats));
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_FE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+
+    memset(&stats, 0, sizeof(stats));
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_NE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+
+    memset(&stats, 0, sizeof(stats));
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_ORE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+
+    memset(&stats, 0, sizeof(stats));
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_PE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+
+    /* One simultaneous callback increments total once and every set class once. */
+    memset(&stats, 0, sizeof(stats));
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_FE | HAL_UART_ERROR_NE
+                                          | HAL_UART_ERROR_ORE | HAL_UART_ERROR_PE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_FE | HAL_UART_ERROR_PE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 2U);
+
+    /* Counters use defined uint32 modulo-2^32 wrap, independently per field. */
+    memset(&stats, 0, sizeof(stats));
+    stats.uart_errors = UINT32_MAX;
+    stats.fe_errors = UINT32_MAX;
+    stats.ne_errors = UINT32_MAX - 1U;
+    stats.ore_errors = UINT32_MAX;
+    stats.pe_errors = UINT32_MAX - 1U;
+    BSP_Jy61_Uart_RecordHalError(&stats, HAL_UART_ERROR_FE | HAL_UART_ERROR_NE
+                                          | HAL_UART_ERROR_ORE | HAL_UART_ERROR_PE);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, UINT32_MAX);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, UINT32_MAX);
+    BSP_Jy61_Uart_RecordHalError(&stats, 0x80000000U); /* unknown bit: total only */
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, UINT32_MAX);
+    BSP_Jy61_Uart_RecordHalError(NULL, HAL_UART_ERROR_FE);
+}
+
+static void test_error_callback_reads_hal_error_code_and_records_each_bit(void)
+{
+    BSP_Jy61_UartStats_t stats;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    fake_usart3_inject_error(HAL_UART_ERROR_FE | HAL_UART_ERROR_NE | HAL_UART_ERROR_PE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 0U);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+
+    fake_usart3_inject_error(HAL_UART_ERROR_ORE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 0U);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 2U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 2U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+}
+
 int main(void)
 {
     test_uninitialized_and_init_failures();
@@ -376,5 +505,7 @@ int main(void)
     test_multiple_overflows_advance_epoch_and_recover();
     test_stats_snapshot_critical_section_is_short_and_hal_safe();
     test_readbyte_stale_budget_bounds_work_under_repeated_refill();
+    test_hal_error_bits_are_classified_independently_with_modular_wrap();
+    test_error_callback_reads_hal_error_code_and_records_each_bit();
     TEST_SUMMARY();
 }

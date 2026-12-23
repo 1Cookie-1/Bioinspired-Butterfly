@@ -18,8 +18,8 @@ void Jy61Diag_Init(void);
 
 /**
  * Main-loop only. When enabled, captures at most one AttitudeService snapshot
- * and its statistics per JY61_DIAG_PERIOD_MS, formats them into bounded ASCII
- * frames and submits at most one whole frame to the existing USART1 debug TX
+ * and its statistics per JY61_DIAG_PERIOD_MS, formats them into four bounded
+ * ASCII frames and submits at most one whole frame to the existing USART1 debug TX
  * per call. NO_SPACE retains the complete pending frame for a later call.
  * Never waits for TXE/TC and never touches USART2, USART3 or servo state.
  */

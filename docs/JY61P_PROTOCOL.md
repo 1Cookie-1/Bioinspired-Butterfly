@@ -101,3 +101,20 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   若接收启动异常失败，现有BSP调用`HAL_UART_DeInit`后返回错误；HAL状态已回到RESET，
   时钟/GPIO已撤销，因此下次重试可完整重新初始化。上述为源码契约核验，主机Fake的失败注入
   仅验证软件分支，不是对真实HAL错误时序的硬件验证。
+
+## USART3硬件错误分类统计（阶段4-D）
+
+- `BSP_Jy61_Uart_OnError`在HAL进入BSP错误回调时读取`huart3.ErrorCode`，交给纯计数
+  辅助`BSP_Jy61_Uart_RecordHalError`；不读`SR/DR`、不改HAL ErrorCode或标志、不改变
+  AbortReceive/清标志/Receive_IT恢复顺序。
+- HAL 1.1.10位值：PE=0x1、NE=0x2、FE=0x4、ORE=0x8。`uart_errors`每次回调只加1；
+  `fe_errors/ne_errors/ore_errors/pe_errors`对各自置位位分别加1，多位同时置位时
+  分类增量之和可大于总增量。未知位只增加总回调数。
+- 各计数均保持`uint32_t`自然模2^32回绕；分类字段独立。ISR直接更新自己的字段，主
+  循环`GetStats`仍以保存PRIMASK的短临界区复制一致快照；AttitudeService只读转发新增
+  分类和`recovery_attempts/recovery_failures/recoveries/rx_received/rx_restart_failures`。
+- 临时诊断扩展为四条整帧：值、有效/校验/软件Overflow、`Errors FE/NE/ORE/PE`、
+  `Recovery recoveries/recovery_failures/rx_received/rx_restart_failures`。每行最大
+  长度126/89/69/119字节（含CRLF），各自不超过调试TX容量128。
+- ORE硬件错误位与`Overflow`统计不同：后者是软件128项环满丢弃计数，硬件ORE经HAL
+  进入UartErrors/ore_errors。真实错误位与物理原因仍需实机读取新诊断字段确认。

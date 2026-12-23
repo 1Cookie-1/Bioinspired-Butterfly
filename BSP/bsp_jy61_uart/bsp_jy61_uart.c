@@ -119,10 +119,29 @@ void BSP_Jy61_Uart_OnRxComplete(void)
 }
 
 /* USART3 interrupt context only. A hardware error is also a stream break. */
+void BSP_Jy61_Uart_RecordHalError(BSP_Jy61_UartStats_t *stats,
+                                  uint32_t hal_error_code)
+{
+    if (stats == NULL) { return; }
+    ++stats->uart_errors; /* one callback, regardless of how many bits are set */
+    if ((hal_error_code & HAL_UART_ERROR_FE) != 0U) { ++stats->fe_errors; }
+    if ((hal_error_code & HAL_UART_ERROR_NE) != 0U) { ++stats->ne_errors; }
+    if ((hal_error_code & HAL_UART_ERROR_ORE) != 0U) { ++stats->ore_errors; }
+    if ((hal_error_code & HAL_UART_ERROR_PE) != 0U) { ++stats->pe_errors; }
+}
+
 void BSP_Jy61_Uart_OnError(void)
 {
+    uint32_t hal_error_code;
+
     if (!s_initialized) { return; }
-    ++s_stats.uart_errors;
+    /*
+     * HAL_UART_ErrorCallback receives huart3 with ErrorCode already classified
+     * from SR bits by HAL_UART_IRQHandler. Do not read SR/DR or modify HAL flags
+     * here; this callback only records the code and makes the stream break known.
+     */
+    hal_error_code = huart3.ErrorCode;
+    BSP_Jy61_Uart_RecordHalError(&s_stats, hal_error_code);
     ++s_rx_epoch;
     if (s_error == ERR_OK) { s_error = ERR_HW_FAULT; }
     HAL_NVIC_DisableIRQ(USART3_IRQn);

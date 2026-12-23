@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define DIAG_FRAME_CAPACITY BSP_DEBUG_UART_TX_CAPACITY
-#define DIAG_FRAME_COUNT 2U
+#define DIAG_FRAME_COUNT 4U
 
 typedef struct {
     uint8_t *bytes;
@@ -128,6 +128,36 @@ static void build_stats_line(const AttitudeSnapshot_t *snapshot,
     s_pending_length[frame] = finish_text(&text);
 }
 
+static void build_error_classes_line(const AttitudeServiceStats_t *stats, uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU Errors FE=");
+    append_unsigned(&text, stats->fe_errors);
+    append_text(&text, " NE=");
+    append_unsigned(&text, stats->ne_errors);
+    append_text(&text, " ORE=");
+    append_unsigned(&text, stats->ore_errors);
+    append_text(&text, " PE=");
+    append_unsigned(&text, stats->pe_errors);
+    s_pending_length[frame] = finish_text(&text);
+}
+
+static void build_recovery_line(const AttitudeServiceStats_t *stats, uint8_t frame)
+{
+    DiagText_t text = {s_pending[frame], 0U, false};
+
+    append_text(&text, "IMU Recovery recoveries=");
+    append_unsigned(&text, stats->recoveries);
+    append_text(&text, " recovery_failures=");
+    append_unsigned(&text, stats->recovery_failures);
+    append_text(&text, " rx_received=");
+    append_unsigned(&text, stats->rx_received);
+    append_text(&text, " rx_restart_failures=");
+    append_unsigned(&text, stats->rx_restart_failures);
+    s_pending_length[frame] = finish_text(&text);
+}
+
 static void submit_one_pending(void)
 {
     Bsp_Uart_TxTicket_t ticket;
@@ -164,7 +194,7 @@ void Jy61Diag_Poll(TimeMs_t now_ms)
     AttitudeServiceStats_t stats;
 
     if (s_pending_index < s_pending_count) {
-        /* Backpressure: finish the captured pair before taking another sample. */
+        /* Backpressure: finish the captured set before taking another sample. */
         submit_one_pending();
         return;
     }
@@ -177,11 +207,14 @@ void Jy61Diag_Poll(TimeMs_t now_ms)
     if (AttitudeService_GetSnapshot(now_ms, &snapshot) != ERR_OK) { return; }
     if (AttitudeService_GetStats(&stats) != ERR_OK) { return; }
 
-    s_pending_length[0] = 0U;
-    s_pending_length[1] = 0U;
+    for (uint8_t i = 0U; i < DIAG_FRAME_COUNT; ++i) { s_pending_length[i] = 0U; }
     build_values_line(&snapshot, 0U);
     build_stats_line(&snapshot, &stats, 1U);
-    if (s_pending_length[0] == 0U || s_pending_length[1] == 0U) { return; }
+    build_error_classes_line(&stats, 2U);
+    build_recovery_line(&stats, 3U);
+    for (uint8_t i = 0U; i < DIAG_FRAME_COUNT; ++i) {
+        if (s_pending_length[i] == 0U) { return; }
+    }
     s_pending_index = 0U;
     s_pending_count = DIAG_FRAME_COUNT;
     submit_one_pending();
