@@ -115,7 +115,7 @@ static void test_invalid_incomplete_data_is_reported_not_valid(void)
     drain_diag(2000U, strlen("IMU Accel(g) X=+4.000 Y=-2.000 Z=+0.000 "
                              "Gyro(dps) X=+0.00 Y=+0.00 Z=+0.00 "
                              "Roll=+0.00 Pitch=+0.00 Yaw=+0.00\r\n")
-                        + strlen("IMU Valid=1 Stale=0 ChecksumErrors=0 UartErrors=0 Overflow=0\r\n"));
+                        + strlen("IMU Valid=0 Stale=1 ChecksumErrors=0 UartErrors=0 Overflow=0\r\n"));
     expect_pair("IMU Accel(g) X=+4.000 Y=-2.000 Z=+0.000 "
                 "Gyro(dps) X=+0.00 Y=+0.00 Z=+0.00 "
                 "Roll=+0.00 Pitch=+0.00 Yaw=+0.00\r\n",
