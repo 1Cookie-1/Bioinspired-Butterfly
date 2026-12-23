@@ -13,6 +13,7 @@ UART_HandleTypeDef huart3;
 bool fake_irq_masked;
 int fake_irq_disable_calls;
 int fake_irq_restore_calls;
+void (*fake_irq_on_unmask)(void);
 
 uint32_t __get_PRIMASK(void) { return fake_irq_masked ? 1U : 0U; }
 void __disable_irq(void)
@@ -22,8 +23,13 @@ void __disable_irq(void)
 }
 void __set_PRIMASK(uint32_t primask)
 {
+    bool was_masked = fake_irq_masked;
+    void (*hook)(void);
+
     ++fake_irq_restore_calls;
     fake_irq_masked = (primask & 1U) != 0U;
+    hook = fake_irq_on_unmask;
+    if (was_masked && !fake_irq_masked && hook != NULL) { hook(); }
 }
 
 int fake_usart3_mx_init_calls;
@@ -146,6 +152,7 @@ void fake_uart_reset(void)
     fake_irq_masked = false;
     fake_irq_disable_calls = 0;
     fake_irq_restore_calls = 0;
+    fake_irq_on_unmask = NULL;
     memset(&fake_usart1_regs, 0, sizeof(fake_usart1_regs));
     memset(&fake_usart2_regs, 0, sizeof(fake_usart2_regs));
     memset(&fake_usart3_regs, 0, sizeof(fake_usart3_regs));

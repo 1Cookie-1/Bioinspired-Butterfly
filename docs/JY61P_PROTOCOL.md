@@ -63,7 +63,7 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   与断点后的字节合成帧。
 - `BSP_Jy61_Uart_ReadByte`只返回当前epoch字节；队列中旧epoch前缀由主循环丢弃并
   计`rx_stale_discarded`。丢弃旧字节和读取一个新字节的共享索引操作在短PRIMASK
-  临界区内完成，循环逐项释放中断。即使后续字节已入环，也不会越过断点。
+  临界区内完成，逐项释放中断。即使后续字节已入环，也不会越过断点。
 - 共享写者：USART3 ISR是`rx_head`、环项/标签和epoch的唯一运行期写者；主循环是
   `rx_tail`唯一运行期写者。初始化/Abort由主循环在USART3 IRQ禁用且保存PRIMASK的
   短临界区内复位。`s_initialized`、`s_error`和共享索引使用volatile，错误为单字读。
@@ -74,6 +74,17 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   浮点；HAL AbortReceive/Receive_IT/DeInit均在临界区外。
 - `AttitudeService`自身状态和解析统计仅主循环写；它使用BSP的一致快照检测epoch。
   `GetSnapshot`若发现ISR已发布新epoch但尚未Poll，也立即返回`valid=false`。
+
+### R2：ReadByte单次调用的严格工作量上界
+
+- `BSP_JY61_UART_READ_MAX_STALE_DISCARDS = BSP_JY61_UART_RX_RING_SIZE - 1 = 127`。
+- 每次`ReadByte`入口将局部`stale_discards`置0。每个旧epoch项推进tail并递增统计
+  后也递增局部计数；恢复PRIMASK后立即检查预算。第127个旧项丢弃后直接返回
+  `ERR_NOT_FOUND`，不再读取下一项。因此一次调用最多丢弃127个旧epoch字节；
+  如果返回正常字节，则至多返回一个当前epoch字节，之前最多丢弃126个旧项。
+- 预算耗尽时tail已保存，下一次调用从该位置继续；即使ISR在每次恢复中断的窗口
+  继续入环和溢出，也不能延长本次调用。正常当前epoch字节顺序与原先FIFO一致。
+- 每次旧项检查的临界区仍只含共享索引/统计的短操作，无HAL调用、解析或等待。
 
 ## STM32F1 HAL 1.1.10初始化失败复核（R1）
 

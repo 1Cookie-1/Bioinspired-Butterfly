@@ -59,12 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug | 37936 B (57.89%) | 12 B | 2184 B | 1540 B | 3736 B (18.24%) |
-| Release | 21444 B (32.72%) | 12 B | 2176 B | 1540 B | 3728 B (18.20%) |
+| Debug | 37956 B (57.92%) | 12 B | 2184 B | 1540 B | 3736 B (18.24%) |
+| Release | 21460 B (32.75%) | 12 B | 2176 B | 1540 B | 3728 B (18.20%) |
 
-上表为阶段4-B-R1 JY61P断点恢复/统计同步修复后的最终Debug/Release固件实测值（GCC临时构建目录生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。R1前阶段4-B为Debug 37544 B Flash/3200 B RAM、Release 21172 B Flash/3192 B RAM；R1分别增加392/536 B与272/536 B。RAM增量主要为每环项32位epoch标签与统计/同步状态。未改变链接脚本、Heap/Stack配置、UART1/2或TIM3硬件参数。
+上表为阶段4-B-R2 JY61P `ReadByte`严格预算修复后的最终Debug/Release固件实测值（GCC临时构建目录生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。R1后为Debug 37936 B Flash/3736 B RAM、Release 21444 B Flash/3728 B RAM；R2仅增加Debug 20 B、Release 16 B Flash，RAM不变。未改变链接脚本、Heap/Stack配置、UART1/2或TIM3硬件参数。
 
-PC测试：**25个可执行目标、52个CTest场景、272312项断言全部通过（Debug与Release各实测一次）**。`test_jy61_protocol`82项新增部分帧显式丢弃/跨断点伪帧阻断；`test_bsp_jy61_uart`749项新增epoch递进、旧epoch丢弃、多次溢出恢复、短PRIMASK保存恢复及临界区内无HAL调用检查；`test_attitude_service`255项新增“部分帧→环溢出→完整合法帧”不得跨断点生成错误姿态、后续三组恢复、连续多次溢出恢复及ISR epoch尚未Poll时快照失效。R1前的协议坏帧/分段/边界、BSP初始化/错误恢复/FIFO、姿态聚合/超时/隔离等测试和阶段1/2/3旧回归全部保持通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。测试向量由已确认协议字段/公式构造，不是实物抓包；全部为主机Fake，尚未实机验证USART3、模块固件默认配置、电平或姿态数据准确性。
+PC测试：**25个可执行目标、52个CTest场景、272650项断言全部通过（Debug与Release各实测一次）**。R2在`test_bsp_jy61_uart`1049项中新增每次恢复PRIMASK即由Fake注入新接收并再次溢出的对抗测试：一次`ReadByte`严格在第127个旧项后返回`ERR_NOT_FOUND`，第二次调用继续清理剩余旧项，随后当前epoch合法数据按顺序正常读取，PRIMASK均恢复且临界区HAL调用数0；`test_attitude_service`293项新增同类对抗下Poll/GetStats不失控、旧字节不进入解析器、预算耗尽后继续清理并最终解析合法三组姿态。`test_jy61_protocol`82项及阶段1/2/3全部旧回归保持通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。测试向量由已确认协议字段/公式构造，不是实物抓包；全部为主机Fake，尚未实机验证USART3、模块固件默认配置、电平或姿态数据准确性或PRIMASK实际延迟。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

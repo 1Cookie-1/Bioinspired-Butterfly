@@ -19,6 +19,11 @@ static volatile bool s_initialized;
 static volatile ErrorCode_e s_error;
 static BSP_Jy61_UartStats_t s_stats;
 
+_Static_assert(BSP_JY61_UART_READ_MAX_STALE_DISCARDS > 0U
+               && BSP_JY61_UART_READ_MAX_STALE_DISCARDS
+                  <= (BSP_JY61_UART_RX_RING_SIZE - 1U),
+               "ReadByte stale budget must be positive and at most ring capacity.");
+
 static uint32_t critical_enter(void)
 {
     uint32_t primask = __get_PRIMASK();
@@ -162,6 +167,7 @@ void BSP_Jy61_Uart_IrqHandler(void)
 ErrorCode_e BSP_Jy61_Uart_ReadByte(uint8_t *byte)
 {
     uint32_t primask;
+    uint32_t stale_discards = 0U;
 
     if (byte == NULL) { return ERR_INVALID_PARAM; }
     if (!s_initialized) { return ERR_INVALID_STATE; }
@@ -182,6 +188,15 @@ ErrorCode_e BSP_Jy61_Uart_ReadByte(uint8_t *byte)
             s_rx_tail = next_index(s_rx_tail);
             ++s_stats.rx_stale_discarded;
             critical_exit(primask);
+            ++stale_discards;
+            /*
+             * Restoring interrupts allows the ISR to create new stale entries.
+             * Bound this call itself: after the budget return without inspecting
+             * another entry. The next call resumes at the saved tail.
+             */
+            if (stale_discards >= BSP_JY61_UART_READ_MAX_STALE_DISCARDS) {
+                return ERR_NOT_FOUND;
+            }
             continue;
         }
         *byte = s_rx_ring[s_rx_tail];

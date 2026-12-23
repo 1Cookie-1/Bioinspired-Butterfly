@@ -294,6 +294,78 @@ static void test_stats_snapshot_critical_section_is_short_and_hal_safe(void)
     TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
 }
 
+static int s_adversarial_hook_calls;
+
+static void adversarial_refill_on_unmask(void)
+{
+    /*
+     * Runs in every interrupt-enabled window while ReadByte discards a stale
+     * item. One byte refills the just-freed slot with the old epoch; the next
+     * byte overflows and advances the epoch again. An unbounded implementation
+     * can therefore be kept busy indefinitely by the ISR.
+     */
+    ++s_adversarial_hook_calls;
+    fake_usart3_inject_rx((uint8_t)0x80U);
+    BSP_Jy61_Uart_IrqHandler();
+    fake_usart3_inject_rx((uint8_t)0x81U);
+    BSP_Jy61_Uart_IrqHandler();
+}
+
+static void test_readbyte_stale_budget_bounds_work_under_repeated_refill(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    static const uint8_t new_bytes[] = {0x55U, 0x51U, 0x34U, 0x12U};
+    uint8_t got = 0U;
+    const uint32_t budget = BSP_JY61_UART_READ_MAX_STALE_DISCARDS;
+
+    TEST_ASSERT_EQ_INT(budget, BSP_JY61_UART_RX_RING_SIZE - 1U);
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    for (uint32_t i = 0U; i < (BSP_JY61_UART_RX_RING_SIZE - 1U); ++i) {
+        receive_byte((uint8_t)i);
+    }
+    receive_byte(0xEEU); /* old epoch entries remain; current epoch is now 1 */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 128U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 0U);
+
+    s_adversarial_hook_calls = 0;
+    fake_irq_on_unmask = adversarial_refill_on_unmask;
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    fake_irq_on_unmask = NULL;
+    /* Exactly the budget, even though the ISR refilled on every restore. */
+    TEST_ASSERT_EQ_INT(s_adversarial_hook_calls, budget);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_calls_while_masked, 0);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, budget);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 128U + (2U * budget));
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
+    TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
+
+    /* A second call resumes from saved tail and consumes only its own budget. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 2U * budget);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U + budget);
+    /* The ring is empty now; normal reads resume at the current epoch. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    for (size_t i = 0U; i < sizeof(new_bytes); ++i) { receive_byte(new_bytes[i]); }
+    for (size_t i = 0U; i < sizeof(new_bytes); ++i) {
+        TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+        TEST_ASSERT_EQ_INT(got, new_bytes[i]);
+    }
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 128U + (2U * budget) + sizeof(new_bytes));
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
+}
+
 int main(void)
 {
     test_uninitialized_and_init_failures();
@@ -303,5 +375,6 @@ int main(void)
     test_overrun_recovery_and_retry_after_failed_rearm();
     test_multiple_overflows_advance_epoch_and_recover();
     test_stats_snapshot_critical_section_is_short_and_hal_safe();
+    test_readbyte_stale_budget_bounds_work_under_repeated_refill();
     TEST_SUMMARY();
 }

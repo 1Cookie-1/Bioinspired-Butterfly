@@ -353,6 +353,92 @@ static void inject_bytes(const uint8_t *bytes, size_t count)
     }
 }
 
+static int s_attitude_refill_calls;
+static int s_attitude_hook_skip;
+
+static void attitude_adversarial_refill(void)
+{
+    const uint32_t budget = BSP_JY61_UART_READ_MAX_STALE_DISCARDS;
+
+    if (s_attitude_hook_skip > 0) {
+        --s_attitude_hook_skip;
+        return;
+    }
+    if (s_attitude_refill_calls >= (int)budget) { return; }
+    ++s_attitude_refill_calls;
+    fake_usart3_inject_rx((uint8_t)0x80U);
+    BSP_Jy61_Uart_IrqHandler();
+    fake_usart3_inject_rx((uint8_t)0x81U);
+    BSP_Jy61_Uart_IrqHandler();
+}
+
+static void test_stale_budget_keeps_poll_bounded_and_resumes_to_valid_data(void)
+{
+    AttitudeSnapshot_t snapshot;
+    AttitudeServiceStats_t stats;
+    int16_t accel[3] = {4096, -4096, 0};
+    int16_t gyro[3] = {2048, 0, -2048};
+    int16_t angle[3] = {8192, -4096, 16384};
+    const uint32_t budget = BSP_JY61_UART_READ_MAX_STALE_DISCARDS;
+
+    fresh();
+    for (uint32_t i = 0U; i < (BSP_JY61_UART_RX_RING_SIZE - 1U); ++i) {
+        fake_usart3_inject_rx((uint8_t)i);
+        BSP_Jy61_Uart_IrqHandler();
+    }
+    fake_usart3_inject_rx(0xEEU);
+    BSP_Jy61_Uart_IrqHandler();
+
+    s_attitude_refill_calls = 0;
+    s_attitude_hook_skip = 1; /* first guarded exit is Poll's initial GetStats */
+    fake_irq_on_unmask = attitude_adversarial_refill;
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(10U), ERR_OK);
+    fake_irq_on_unmask = NULL;
+    TEST_ASSERT_EQ_INT(s_attitude_refill_calls, budget);
+    TEST_ASSERT_EQ_INT(fake_irq_masked, 0);
+    TEST_ASSERT_EQ_INT(fake_irq_disable_calls, fake_irq_restore_calls);
+    TEST_ASSERT_EQ_INT(fake_usart3_hal_calls_while_masked, 0);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, budget);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.bytes_polled, 0U);
+    TEST_ASSERT_EQ_INT(stats.supported_frames, 0U);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(10U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 0);
+    TEST_ASSERT_EQ_INT(snapshot.fresh_mask, 0);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 0U);
+
+    /* No new loss now: next Poll continues old-byte cleanup from saved tail. */
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(11U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 2U * budget);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.rx_overflow_drops, 1U + budget);
+    TEST_ASSERT_EQ_INT(stats.bytes_polled, 0U);
+    TEST_ASSERT_EQ_INT(stats.checksum_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.noise_bytes, 0U);
+
+    /* Queue empty; a full legal post-break attitude parses in FIFO order. */
+    send_frame(0x51U, accel);
+    send_frame(0x52U, gyro);
+    send_frame(0x53U, angle);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(20U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_Poll(20U), ERR_OK);
+    TEST_ASSERT_EQ_INT(AttitudeService_GetSnapshot(20U, &snapshot), ERR_OK);
+    TEST_ASSERT_EQ_INT(snapshot.valid, 1);
+    TEST_ASSERT_EQ_INT(snapshot.stale, 0);
+    TEST_ASSERT_EQ_INT(snapshot.frame_count, 3U);
+    TEST_ASSERT(near(snapshot.acceleration_g[0], 2.0f));
+    TEST_ASSERT(near(snapshot.acceleration_g[1], -2.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[0], 125.0f));
+    TEST_ASSERT(near(snapshot.angular_velocity_dps[2], -125.0f));
+    TEST_ASSERT(near(snapshot.roll_deg, 45.0f));
+    TEST_ASSERT(near(snapshot.pitch_deg, -22.5f));
+    TEST_ASSERT(near(snapshot.yaw_deg, 90.0f));
+}
+
 static void test_partial_frame_overflow_cannot_bridge_into_valid_frame(void)
 {
     static const uint8_t partial[2] = {0x55U, 0x51U};
@@ -518,6 +604,7 @@ int main(void)
     test_init_failure_retries_without_global_fault();
     test_partial_frame_overflow_cannot_bridge_into_valid_frame();
     test_multiple_overflows_reset_each_break_and_recover();
+    test_stale_budget_keeps_poll_bounded_and_resumes_to_valid_data();
     test_usart1_usart2_untouched_by_sensor_traffic();
     TEST_SUMMARY();
 }

@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 #define BSP_JY61_UART_RX_RING_SIZE 128U
+#define BSP_JY61_UART_READ_MAX_STALE_DISCARDS (BSP_JY61_UART_RX_RING_SIZE - 1U)
 #define BSP_JY61_UART_IRQ_PREEMPT_PRIORITY 3U
 #define BSP_JY61_UART_IRQ_SUB_PRIORITY 0U
 
@@ -47,7 +48,12 @@ ErrorCode_e BSP_Jy61_Uart_Service(void);
 /** USART3 vector target. */
 void BSP_Jy61_Uart_IrqHandler(void);
 
-/** Nonblocking pop: ERR_OK with byte, ERR_NOT_FOUND when empty, or error. */
+/**
+ * Nonblocking pop in FIFO order: ERR_OK with one live-epoch byte, ERR_NOT_FOUND
+ * when empty or when the per-call stale-discard budget is reached, or error.
+ * One call discards at most BSP_JY61_UART_READ_MAX_STALE_DISCARDS old-epoch
+ * bytes. The budget is exhausted by returning; the next call resumes cleanup.
+ */
 ErrorCode_e BSP_Jy61_Uart_ReadByte(uint8_t *byte);
 ErrorCode_e BSP_Jy61_Uart_GetError(void);
 

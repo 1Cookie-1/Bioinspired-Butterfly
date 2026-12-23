@@ -126,6 +126,7 @@ void HAL_NVIC_ClearPendingIRQ(IRQn_Type IRQn);
 extern bool fake_irq_masked;
 extern int fake_irq_disable_calls;
 extern int fake_irq_restore_calls;
+extern void (*fake_irq_on_unmask)(void);
 uint32_t __get_PRIMASK(void);
 void __disable_irq(void);
 void __set_PRIMASK(uint32_t primask);
