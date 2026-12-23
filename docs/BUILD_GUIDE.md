@@ -59,14 +59,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug，诊断默认OFF | 38100 B (58.14%) | 12 B | 2216 B | 1540 B | 3768 B (18.40%) |
-| Release，诊断默认OFF | 21536 B (32.86%) | 12 B | 2208 B | 1540 B | 3760 B (18.36%) |
-| Debug，`JY61_DIAG_ENABLE=ON` | 41364 B (63.12%) | 12 B | 2744 B | 1540 B | 4296 B (20.98%) |
-| Release，`JY61_DIAG_ENABLE=ON` | 23492 B (35.85%) | 12 B | 2736 B | 1540 B | 4288 B (20.94%) |
+| Debug，诊断默认OFF | 38228 B (58.33%) | 12 B | 2224 B | 1540 B | 3776 B (18.44%) |
+| Release，诊断默认OFF | 21632 B (33.01%) | 12 B | 2216 B | 1540 B | 3768 B (18.40%) |
+| Debug，`JY61_DIAG_ENABLE=ON` | 41492 B (63.31%) | 12 B | 2752 B | 1540 B | 4304 B (21.02%) |
+| Release，`JY61_DIAG_ENABLE=ON` | 23588 B (35.99%) | 12 B | 2744 B | 1540 B | 4296 B (20.98%) |
 
-上表为阶段4-D JY61P USART3硬件错误分类诊断接入后的最终Debug/Release固件实测值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对R3基线，默认OFF Debug Flash+144 B/RAM+32 B、Release Flash+76 B/RAM+32 B（新增BSP/服务统计字段及分类代码，诊断空实现仍被裁剪）；ON Debug Flash+784 B/RAM+296 B、Release Flash+356 B/RAM+296 B（四条128字节静态待发帧及格式化/字段代码）。ON相对OFF多Flash Debug3264 B/Release1956 B、RAM均528 B。未改变链接脚本、Heap/Stack配置、UART1/2/3或TIM3硬件参数。
+上表为阶段4-D-R2修复原始HAL错误位捕获时序后的最终Debug/Release固件实测值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对R4基线，四配置Flash均增加Debug128 B/Release96 B，RAM均增加8 B，来源是ISR原始ErrorCode快照值/有效位及快照保存/消费/复位代码。ON相对OFF多Flash Debug3264 B/Release1956 B、RAM均528 B。未改变链接脚本、Heap/Stack配置、UART1/2/3或TIM3硬件参数。
 
-PC测试：**28个可执行目标、55个CTest场景、272911项断言全部通过（Debug与Release各实测一次）**。阶段4-D `test_bsp_jy61_uart`1131项（新增82）覆盖FE/NE/ORE/PE单独置位、多位组合一次回调只计总一次、计数独立uint32模回绕、未知位只计总、实际Fake错误回调读取`huart3.ErrorCode`后的分类/恢复一致性；`test_jy61_diag`152项（新增39）覆盖四条输出中的分类、恢复/失败/received/restart计数与周期限流；新增`test_jy61_diag_boundaries`17项以最大负满量程和全部统计4294967295验证四条整帧最大126/89/69/119字节均不超过128且完整顺序捕获；`test_jy61_diag_disabled`10项保持关闭态零输出。合计新增138项；阶段4-C启用的113项内容继续由扩展后的152项覆盖，阶段1/2/3/4-B/R1/R2旧回归全部通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。输出为人工可读定点格式化，测试向量由已确认协议字段/公式构造，不是实物抓包；全部为主机Fake，尚未实机验证错误分类、USART1诊断波形/PC显示、USART3、模块固件默认配置或电平。
+PC测试：**28个可执行目标、55个CTest场景、273102项断言全部通过（Debug与Release各实测一次）**。R2使`test_bsp_jy61_uart`增至1322项（相对R4+191），新增真实HAL顺序Fake下的RXNE+单独FE/NE/ORE/PE、RXNE+四错误位组合、无RXNE纯ORE回退、连续FE→NE→正常→ORE无旧快照残留、零错误码无效快照、恢复计数及错误字节仍被epoch隔离的验证；`test_jy61_diag`152项内的组合错误用例改为真实RXNE+错误流程并验证分类文本与rx_received。`test_jy61_diag_boundaries`17、disabled10、协议82、姿态293及其他阶段1/2/3旧回归保持通过（阶段3 `test_servo_command_integration`2096项、`test_response_resources`265097项等）。输出为人工可读定点格式化，测试向量为软件构造/注入，不是实物抓包；尚未实机验证本修复后的错误分类、USART1诊断波形或USART3物理原因。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

@@ -78,3 +78,8 @@ ORE、PE单独置位、多位同时置位、未知位只计总回调、字段独
 
 这些是主机测试和固件构建检查；没有烧录或验证真实USART1波形、PC终端显示、JY61P
 实物数据、中断延迟或电气电平。
+
+R2时序修复后，`test_jy61_diag`的组合错误用例还同时注入RXNE pending与四个错误位，
+在Fake按真实HAL先RxCplt后ErrorCallback的顺序下验证分类文本仍为FE=1 NE=2 ORE=1
+PE=1、rx_received=1及恢复失败/成功计数；BSP测试用独立统计快照验证清零后不会污染
+下一事件。

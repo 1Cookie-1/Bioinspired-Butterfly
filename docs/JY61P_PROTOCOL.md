@@ -102,10 +102,20 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   时钟/GPIO已撤销，因此下次重试可完整重新初始化。上述为源码契约核验，主机Fake的失败注入
   仅验证软件分支，不是对真实HAL错误时序的硬件验证。
 
-## USART3硬件错误分类统计（阶段4-D）
+## USART3硬件错误分类统计（阶段4-D / R2时序修复）
 
-- `BSP_Jy61_Uart_OnError`在HAL进入BSP错误回调时读取`huart3.ErrorCode`，交给纯计数
-  辅助`BSP_Jy61_Uart_RecordHalError`；不读`SR/DR`、不改HAL ErrorCode或标志、不改变
+- HAL 1.1.10在带RXNE的错误IRQ中先设置`huart3.ErrorCode`，再调用`UART_Receive_IT`
+  触发RxCplt。原BSP在该RxCplt内重挂`HAL_UART_Receive_IT`，HAL的
+  `UART_Start_Receive_IT`会清`ErrorCode=NONE`，之后HAL仍调用ErrorCallback，导致
+  分类读取到0而总回调仍增长。这是R1实测“总/Uart/recoveries/rx_received相等、
+  四分类全0”的源码级解释。
+- R2在`BSP_Jy61_Uart_OnRxComplete`重挂前保存当时的`huart3.ErrorCode`到ISR专用
+  快照；非零记有效，零则明确令快照无效，不能沿用旧位。`OnError`优先使用有效且
+  非零的快照，否则回退到回调现场的`huart3.ErrorCode`；读取后立即清空快照，单次
+  消费，无旧位污染。没有RxCplt的纯错误继续通过现场ErrorCode分类；异常零错误码
+  仍只增加总回调、不分类。
+- 快照仅由同一USART3 ISR嵌套链写入/消费，无新增嵌套；主循环只在USART3 IRQ禁用
+  的Init/Abort临界区复位它。不读`SR/DR`、不改HAL ErrorCode或标志、不改变
   AbortReceive/清标志/Receive_IT恢复顺序。
 - HAL 1.1.10位值：PE=0x1、NE=0x2、FE=0x4、ORE=0x8。`uart_errors`每次回调只加1；
   `fe_errors/ne_errors/ore_errors/pe_errors`对各自置位位分别加1，多位同时置位时
@@ -118,3 +128,7 @@ JY61P。网络资料是外部证据，不是对上电实物的验收。
   长度126/89/69/119字节（含CRLF），各自不超过调试TX容量128。
 - ORE硬件错误位与`Overflow`统计不同：后者是软件128项环满丢弃计数，硬件ORE经HAL
   进入UartErrors/ore_errors。真实错误位与物理原因仍需实机读取新诊断字段确认。
+- 主机Fake HAL同步为真实顺序：先置ErrorCode，再在RXNE pending时执行RxCplt（BSP
+  重挂清ErrorCode），之后才决定ORE/非阻塞路径并调用ErrorCallback；非阻塞路径在
+  回调后清ErrorCode，阻塞ORE保留到恢复。测试覆盖RXNE+FE、NE、ORE、PE、多位组合、
+  无RXNE的ORE回退、连续不同错误无快照残留及恢复计数。

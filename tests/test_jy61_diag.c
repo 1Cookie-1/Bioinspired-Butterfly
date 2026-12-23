@@ -216,6 +216,7 @@ static void test_error_statistics_checksum_uart_and_overflow(void)
 static void test_combined_callback_classes_recovery_and_io_error_output(void)
 {
     fixture_reset();
+    fake_usart3_inject_rx(0xA5U); /* real HAL sets ErrorCode before calling RxCplt */
     fake_usart3_inject_error(HAL_UART_ERROR_FE | HAL_UART_ERROR_NE
                              | HAL_UART_ERROR_ORE | HAL_UART_ERROR_PE);
     BSP_Jy61_Uart_IrqHandler();
@@ -237,7 +238,7 @@ static void test_combined_callback_classes_recovery_and_io_error_output(void)
         static const char errors[] =
             "IMU Errors FE=1 NE=2 ORE=1 PE=1\r\n";
         static const char recovery[] =
-            "IMU Recovery recoveries=2 recovery_failures=1 rx_received=0 rx_restart_failures=0\r\n";
+            "IMU Recovery recoveries=2 recovery_failures=1 rx_received=1 rx_restart_failures=0\r\n";
         AttitudeServiceStats_t service_stats;
         TEST_ASSERT_EQ_INT(AttitudeService_GetStats(&service_stats), ERR_OK);
         TEST_ASSERT_EQ_INT(service_stats.uart_errors, 2U);
@@ -248,7 +249,7 @@ static void test_combined_callback_classes_recovery_and_io_error_output(void)
         TEST_ASSERT_EQ_INT(service_stats.recovery_attempts, 3U);
         TEST_ASSERT_EQ_INT(service_stats.recovery_failures, 1U);
         TEST_ASSERT_EQ_INT(service_stats.recoveries, 2U);
-        TEST_ASSERT_EQ_INT(service_stats.rx_received, 0U);
+        TEST_ASSERT_EQ_INT(service_stats.rx_received, 1U);
         TEST_ASSERT_EQ_INT(service_stats.rx_restart_failures, 0U);
         Jy61Diag_Poll(4000U);
         drain_diag(4000U, diag_size(values, stats, errors, recovery));

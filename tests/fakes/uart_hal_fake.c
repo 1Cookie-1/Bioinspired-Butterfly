@@ -438,7 +438,17 @@ HAL_StatusTypeDef HAL_UART_AbortTransmit(UART_HandleTypeDef *huart)
 void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
 {
     if (huart == &huart3) {
+        uint32_t pending_error = s_jy_error_pending;
+        bool blocking_error;
+
         ++fake_usart3_irq_calls;
+        /*
+         * HAL 1.1.10 sets ErrorCode before UART_Receive_IT. The RX completion
+         * callback runs while those bits are live and BSP rearm clears them via
+         * HAL_UART_Receive_IT below. Only after that does HAL decide its error
+         * branch and call ErrorCallback (using the possibly cleared ErrorCode).
+         */
+        if (pending_error != 0U) { huart->ErrorCode |= pending_error; }
         if (s_jy_rx_pending && fake_usart3_receive_armed
             && s_jy_rx_ptr != NULL && s_jy_rx_count > 0U) {
             *s_jy_rx_ptr = s_jy_rx_pending_byte;
@@ -451,15 +461,19 @@ void HAL_UART_IRQHandler(UART_HandleTypeDef *huart)
                 HAL_UART_RxCpltCallback(huart);
             }
         }
-        if (s_jy_error_pending != 0U) {
-            huart->ErrorCode |= s_jy_error_pending;
-            if ((s_jy_error_pending & HAL_UART_ERROR_ORE) != 0U) {
+        if (pending_error != 0U) {
+            /* HAL checks the post-callback ErrorCode to choose ORE/blocking. */
+            blocking_error = (huart->ErrorCode & HAL_UART_ERROR_ORE) != 0U;
+            if (blocking_error) {
                 fake_usart3_receive_armed = false;
                 s_jy_rx_ptr = NULL;
                 s_jy_rx_count = 0U;
             }
             ++fake_usart3_error_callback_calls;
             HAL_UART_ErrorCallback(huart);
+            /* HAL non-ORE path clears ErrorCode after callback; blocking path
+               leaves it for the recovery's Abort/Receive_IT to clear. */
+            if (!blocking_error) { huart->ErrorCode = HAL_UART_ERROR_NONE; }
             s_jy_error_pending = 0U;
             s_jy_rx_pending = false;
             return;

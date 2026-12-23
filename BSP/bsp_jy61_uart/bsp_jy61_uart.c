@@ -17,6 +17,12 @@ static volatile uint16_t s_rx_tail;
 static volatile uint32_t s_rx_epoch;
 static volatile bool s_initialized;
 static volatile ErrorCode_e s_error;
+/*
+ * ISR-only handoff from the nested RxCplt path to the ErrorCallback of the
+ * same USART3 interrupt. Main only resets it with USART3 IRQ disabled.
+ */
+static volatile uint32_t s_rx_error_snapshot;
+static volatile bool s_rx_error_snapshot_valid;
 static BSP_Jy61_UartStats_t s_stats;
 
 _Static_assert(BSP_JY61_UART_READ_MAX_STALE_DISCARDS > 0U
@@ -62,6 +68,8 @@ ErrorCode_e BSP_Jy61_Uart_Init(void)
     s_rx_tail = 0U;
     s_rx_epoch = 0U;
     s_error = ERR_OK;
+    s_rx_error_snapshot = HAL_UART_ERROR_NONE;
+    s_rx_error_snapshot_valid = false;
     critical_exit(primask);
 
     if (MX_USART3_UART_Init() != HAL_OK) {
@@ -93,8 +101,18 @@ ErrorCode_e BSP_Jy61_Uart_Init(void)
 void BSP_Jy61_Uart_OnRxComplete(void)
 {
     uint16_t next;
+    uint32_t snapshot;
 
     if (!s_initialized) { return; }
+    /*
+     * HAL sets ErrorCode before invoking UART_Receive_IT on an erroneous RXNE.
+     * Capture it before the rearm below reaches UART_Start_Receive_IT, which
+     * clears huart3.ErrorCode. A zero value deliberately replaces any old
+     * snapshot with "invalid", so a normal completion cannot inherit old bits.
+     */
+    snapshot = huart3.ErrorCode;
+    s_rx_error_snapshot = snapshot;
+    s_rx_error_snapshot_valid = snapshot != HAL_UART_ERROR_NONE;
     ++s_stats.rx_received;
     next = next_index(s_rx_head);
     if (next == s_rx_tail) {
@@ -134,13 +152,23 @@ void BSP_Jy61_Uart_OnError(void)
 {
     uint32_t hal_error_code;
 
-    if (!s_initialized) { return; }
+    if (!s_initialized) {
+        s_rx_error_snapshot = HAL_UART_ERROR_NONE;
+        s_rx_error_snapshot_valid = false;
+        return;
+    }
     /*
-     * HAL_UART_ErrorCallback receives huart3 with ErrorCode already classified
-     * from SR bits by HAL_UART_IRQHandler. Do not read SR/DR or modify HAL flags
-     * here; this callback only records the code and makes the stream break known.
+     * Prefer the raw bits saved before RxCplt's nested rearm cleared HAL's
+     * mutable ErrorCode. Non-RXNE errors never enter OnRxComplete and still use
+     * huart3.ErrorCode directly here. Consume the snapshot exactly once.
      */
-    hal_error_code = huart3.ErrorCode;
+    if (s_rx_error_snapshot_valid && s_rx_error_snapshot != HAL_UART_ERROR_NONE) {
+        hal_error_code = s_rx_error_snapshot;
+    } else {
+        hal_error_code = huart3.ErrorCode;
+    }
+    s_rx_error_snapshot = HAL_UART_ERROR_NONE;
+    s_rx_error_snapshot_valid = false;
     BSP_Jy61_Uart_RecordHalError(&s_stats, hal_error_code);
     ++s_rx_epoch;
     if (s_error == ERR_OK) { s_error = ERR_HW_FAULT; }
@@ -258,6 +286,8 @@ ErrorCode_e BSP_Jy61_Uart_Abort(void)
     s_rx_head = 0U;
     s_rx_tail = 0U;
     s_rx_epoch = 0U;
+    s_rx_error_snapshot = HAL_UART_ERROR_NONE;
+    s_rx_error_snapshot_valid = false;
     memset(&s_stats, 0, sizeof(s_stats));
     critical_exit(primask);
     return result;

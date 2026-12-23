@@ -10,7 +10,7 @@
 | `BSP/bsp_time/` | 以 HAL tick 提供毫秒时间、阻塞延时 | **已实现**（依赖 Core SysTick） |
 | `BSP/bsp_pwm/` | TIM3 四通道 PWM 的停止/启动/设置脉宽；区分预装载 CCR 与有效 CCR，停止时撤销预装载，启动前提交，其他通道运行时等待自然更新而不强制 UG | **已实现**（软件替身验证；实际寄存器时序与外部关断待实物验证） |
 | `BSP/bsp_uart/` | USART2 初始化/NVIC/RX 中断/64 字节 RX 环与故障锁存；USART2 响应与 USART1 调试共用内部单字节 HAL IT 发送引擎，各 128 字节 TX 环、静态活动暂存、BUSY 重试、完成/错误回调；USART2 满/错误进入生产故障，调试满/错误只计 dropped | **已实现**（主机替身验证；真实 USART1/USART2 中断、波形、溢出和板级收发待实测） |
-| `BSP/bsp_jy61_uart/` | USART3(JY61P RX)专用单字节HAL中断接收；128项环实际容量127，环项带数据流epoch标签。环满丢最新并使epoch递增；HAL错误/重挂失败也递增；主循环只返回当前epoch字节并丢弃旧epoch前缀。每次`ReadByte`最多丢弃127个旧项即返回`ERR_NOT_FOUND`，下次从保存tail继续；SPSC索引+volatile/短PRIMASK保护，统计多字段在短临界区一致复制，HAL调用均在临界区外；错误回调只读取`huart3.ErrorCode`，总回调计一次并按FE/NE/ORE/PE各位分类，不读DR/不改恢复流程；重挂/ORE局部恢复不影响USART1/2 | **主机替身验证**（Fake PRIMASK/严格预算；R4分类/恢复统计）；实物错误类型待测 |
+| `BSP/bsp_jy61_uart/` | USART3(JY61P RX)专用单字节HAL中断接收；128项环实际容量127，环项带数据流epoch标签。环满丢最新并使epoch递增；HAL错误/重挂失败也递增；主循环只返回当前epoch字节并丢弃旧epoch前缀。每次`ReadByte`最多丢弃127个旧项即返回`ERR_NOT_FOUND`，下次从保存tail继续；SPSC索引+volatile/短PRIMASK保护，统计多字段在短临界区一致复制，HAL调用均在临界区外。错误分类在Rx再挂前保存原始`huart3.ErrorCode`快照，OnError优先消费非零有效快照、否则回退现场ErrorCode，读后清除；总回调计一次并按FE/NE/ORE/PE各位分类，不读DR/不改恢复流程；重挂/ORE局部恢复不影响USART1/2 | **主机替身验证**（真实HAL顺序Fake、RXNE+各错误/组合/无RXNE回退/连续无残留）；实物错误类型待测 |
 | `Modules/actuator/` | 通用注册/分发和授权、初始化、故障约束逻辑已实现；复制回调表并拒绝替换 | 通用逻辑 **已实现**；Actuator 表尚未注册具体驱动 |
 | `Modules/servo/` | 逻辑舵机 LEFT/RIGHT 映射 TIM3 CH1/CH2；每路独立运行状态，重复启动幂等且不关闭输出，停止失败保留运行状态；初始化只停止两个舵机通道 | **已实现**（PC 测试；`App_Init` 调用初始化但不启动；调度器不调用启停或写脉宽；映射与舵机参数未实物验证） |
 | `Application/app_state.*` | 五状态纯逻辑状态机（固定长度事件队列；停止回 IDLE，故障锁存仅复位清除） | **已实现**（有 PC 测试） |

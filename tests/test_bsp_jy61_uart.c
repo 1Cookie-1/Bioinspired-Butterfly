@@ -495,6 +495,172 @@ static void test_error_callback_reads_hal_error_code_and_records_each_bit(void)
     TEST_ASSERT_EQ_INT(fake_usart3_receive_armed, 1);
 }
 
+static void check_single_error_class(uint32_t error_bit, unsigned which)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    fake_usart3_inject_rx((uint8_t)(0x5AU + which));
+    fake_usart3_inject_error(error_bit);
+    BSP_Jy61_Uart_IrqHandler();
+    /* Trap: nested rearm after RxCplt cleared HAL's mutable ErrorCode. */
+    TEST_ASSERT_EQ_INT(huart3.ErrorCode, HAL_UART_ERROR_NONE);
+    TEST_ASSERT_EQ_INT(fake_usart3_rx_callback_calls > 0, 1);
+    TEST_ASSERT_EQ_INT(fake_usart3_error_callback_calls, 1);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_restart_failures, 0U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, which == 0U ? 1U : 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, which == 1U ? 1U : 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, which == 2U ? 1U : 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, which == 3U ? 1U : 0U);
+    TEST_ASSERT_EQ_INT(stats.data_loss_epoch, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 0U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 0U);
+
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    /* The erroneous byte is pre-break data and must never reach the parser. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+    receive_byte((uint8_t)(0xC0U + which));
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, (uint8_t)(0xC0U + which));
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 2U);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 1U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+}
+
+static void test_rxne_with_each_error_preserves_original_bit_through_rearm_clear(void)
+{
+    check_single_error_class(HAL_UART_ERROR_FE, 0U);
+    check_single_error_class(HAL_UART_ERROR_NE, 1U);
+    check_single_error_class(HAL_UART_ERROR_ORE, 2U);
+    check_single_error_class(HAL_UART_ERROR_PE, 3U);
+}
+
+static void test_rxne_with_multiple_error_bits_and_recovery_counters(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    fake_usart3_inject_rx(0xA5U);
+    fake_usart3_inject_error(HAL_UART_ERROR_FE | HAL_UART_ERROR_NE
+                             | HAL_UART_ERROR_ORE | HAL_UART_ERROR_PE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(huart3.ErrorCode, HAL_UART_ERROR_NONE);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U); /* total only once */
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 0U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 0U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 1U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_restart_failures, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_NOT_FOUND);
+}
+
+static void test_snapshot_consumed_and_invalid_falls_back_to_current_error_code(void)
+{
+    BSP_Jy61_UartStats_t stats;
+    uint8_t got;
+
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+
+    /* First event: RXNE+FE saved then consumed. Recovery restores ErrorCode. */
+    fake_usart3_inject_rx(0x11U);
+    fake_usart3_inject_error(HAL_UART_ERROR_FE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(huart3.ErrorCode, HAL_UART_ERROR_NONE);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 1U);
+
+    /* Second event differs: must count NE, not leave/reuse previous FE. */
+    fake_usart3_inject_rx(0x22U);
+    fake_usart3_inject_error(HAL_UART_ERROR_NE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(huart3.ErrorCode, HAL_UART_ERROR_NONE);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 2U);
+    TEST_ASSERT_EQ_INT(stats.recovery_failures, 0U);
+
+    /* Normal completion captures zero -> snapshot invalid, no old bits remain. */
+    receive_byte(0x33U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 2U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 3U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 2U);
+    /* Earlier error bytes are stale; this normal byte stays ordered behind them. */
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_ReadByte(&got), ERR_OK);
+    TEST_ASSERT_EQ_INT(got, 0x33U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.rx_stale_discarded, 2U);
+
+    /* Error without RxCplt (ORE) already uses the fallback path. */
+    fake_usart3_inject_error(HAL_UART_ERROR_ORE);
+    BSP_Jy61_Uart_IrqHandler();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 3U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 3U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.recovery_attempts, 3U);
+    TEST_ASSERT_EQ_INT(stats.recoveries, 3U);
+    TEST_ASSERT_EQ_INT(stats.rx_received, 3U);
+
+    /*
+     * Invalid/zero snapshot: direct BSP callback with no saved bits and current
+     * HAL ErrorCode zero still preserves total-callback semantics only.
+     */
+    fresh();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Init(), ERR_OK);
+    huart3.ErrorCode = HAL_UART_ERROR_NONE;
+    BSP_Jy61_Uart_OnError();
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_GetStats(&stats), ERR_OK);
+    TEST_ASSERT_EQ_INT(stats.uart_errors, 1U);
+    TEST_ASSERT_EQ_INT(stats.fe_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ne_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.ore_errors, 0U);
+    TEST_ASSERT_EQ_INT(stats.pe_errors, 0U);
+    TEST_ASSERT_EQ_INT(BSP_Jy61_Uart_Service(), ERR_OK);
+}
+
 int main(void)
 {
     test_uninitialized_and_init_failures();
@@ -507,5 +673,8 @@ int main(void)
     test_readbyte_stale_budget_bounds_work_under_repeated_refill();
     test_hal_error_bits_are_classified_independently_with_modular_wrap();
     test_error_callback_reads_hal_error_code_and_records_each_bit();
+    test_rxne_with_each_error_preserves_original_bit_through_rearm_clear();
+    test_rxne_with_multiple_error_bits_and_recovery_counters();
+    test_snapshot_consumed_and_invalid_falls_back_to_current_error_code();
     TEST_SUMMARY();
 }

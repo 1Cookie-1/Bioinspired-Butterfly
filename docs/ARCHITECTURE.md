@@ -57,7 +57,7 @@ Control ──> 仅记录后续算法准入条件，本阶段无代码
 
 - 固件用本地 ARM GCC 16.2.0 + CMake 完成 Debug/Release 全量构建，链接生成 `.elf`，并通过 POST_BUILD 导出 `.hex`/`.bin`；第七阶段实测值见 `BUILD_GUIDE.md`。
 - 链接器 `--print-memory-usage` 报告见 `BUILD_GUIDE.md`。
-- PC端28个可执行目标/55场景，包含阶段4-D硬件错误FE/NE/ORE/PE分类与统计回绕/四行诊断边界、阶段4-C启用/关闭诊断输出、R2严格127项预算、R1 epoch/PRIMASK/跨断点、阶段4-B协议/BSP/姿态、阶段3真实App_Link协议/资源/UART Ticket、阶段2资源所有权、阶段1整帧UART及原有执行层回归。仍全部使用主机替身；无真实HAL、JY61P实物通信、蓝牙空口、手机动作或实物安全结论。
+- PC端28个可执行目标/55场景，包含阶段4-D-R2按真实HAL顺序在重挂前快照FE/NE/ORE/PE的RXNE+错误/组合/回退/无残留测试，阶段4-D分类/回绕/四行边界、阶段4-C开关诊断、R2严格127项预算、R1 epoch/PRIMASK/跨断点、阶段4-B协议/BSP/姿态及阶段1/2/3旧回归。仍全部使用主机替身；无真实HAL、JY61P实物通信或实物安全结论。
 - 阶段4-C增加默认关闭的`jy61_diag`独立诊断：仅在显式编译开启时由App_Loop在姿态Poll后调用，通过既有AttitudeService快照/统计与USART1整帧非阻塞调试TX输出。无新ISR/无阻塞等待；默认固件的诊断符号被裁剪、Flash/RAM与R2一致。开启构建的资源与限制见[`JY61P_DIAGNOSTICS.md`](JY61P_DIAGNOSTICS.md)，诊断文本不进入USART2蓝牙协议。
 
 ## 当前文件清单
