@@ -234,10 +234,127 @@ static void test_start_rejected_when_manual_controls_active(void)
                        TIM_CCER_CC1E | TIM_CCER_CC2E);
 }
 
+static void test_left_start_failure_returns_failed_and_no_task(void)
+{
+    int starts;
+
+    fresh_all();
+    fake_pwm_fail_start = 0;
+    deliver("START\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("FAILED,1,HW_FAULT\r\n");
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_FAULTED);
+    TEST_ASSERT_EQ_INT(WingControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    starts = fake_pwm_starts;
+    TEST_ASSERT_EQ_INT(starts, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    /* Further main-loop-like calls cannot write or start the failed task. */
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1000U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1020U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+}
+
+static void test_right_start_failure_after_pending_returns_failed(void)
+{
+    int starts;
+
+    fresh_all();
+    fake_pwm_fail_start = 1;
+    deliver("START\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("PENDING,1\r\n");
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_START_PENDING);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 2U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    starts = fake_pwm_starts;
+    TEST_ASSERT_EQ_INT(starts, 2);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    /*
+     * Real App_Loop checks ServoControl fault before WingControl_Poll and drains
+     * the pending terminal; App_Fault_Handler then cancels the wing task.
+     */
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_START_PENDING);
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("FAILED,1,HW_FAULT\r\n");
+    WingControl_Stop(); /* App_Fault_Handler cancellation verified by test_app */
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1020U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+}
+
+static void test_stopall_failure_returns_failed_and_task_stays_cancelled(void)
+{
+    unsigned id;
+    char expected[48];
+    int starts;
+    uint32_t left_before;
+    uint32_t right_before;
+
+    fresh_all();
+    start_to_running(2000U);
+    id = next_id;
+    fake_pwm_fail_stop = 0;
+    deliver("STOP\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    snprintf(expected, sizeof(expected), "FAILED,%u,HW_FAULT\r\n", id);
+    expect_tx(expected);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
+    TEST_ASSERT_EQ_INT(WingControl_GetFault(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
+    starts = fake_pwm_starts;
+    left_before = fake_tim3.compare[0];
+    right_before = fake_tim3.compare[1];
+    TEST_ASSERT_EQ_INT(WingControl_Poll(2020U), ERR_OK); /* task OFF, no rewrite */
+    TEST_ASSERT_EQ_INT(WingControl_Poll(2400U), ERR_OK);
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], left_before);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], right_before);
+}
+
+static void test_repeated_stop_is_idempotent(void)
+{
+    fresh_all();
+    deliver("STOP\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STOPPED,1\r\n");
+    deliver("STOP\r\n");
+    TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
+    expect_tx("STOPPED,2\r\n");
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
+    TEST_ASSERT_EQ_INT(WingControl_GetFault(), ERR_OK);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+}
+
 int main(void)
 {
     test_start_pending_started_phase_duplicate_and_stop();
     test_s_cancels_task_during_running_and_pending();
     test_start_rejected_when_manual_controls_active();
+    test_left_start_failure_returns_failed_and_no_task();
+    test_right_start_failure_after_pending_returns_failed();
+    test_stopall_failure_returns_failed_and_task_stays_cancelled();
+    test_repeated_stop_is_idempotent();
     TEST_SUMMARY();
 }

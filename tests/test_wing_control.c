@@ -268,6 +268,113 @@ static void test_manual_running_is_rejected_and_servo_fault_stops_updates(void)
     TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
 }
 
+static void test_left_start_failure_latches_without_periodic_writes(void)
+{
+    int starts;
+
+    fresh_ready();
+    fake_pwm_fail_start = 0; /* left HAL PWM start fails on the first attempt */
+    TEST_ASSERT_EQ_INT(WingControl_Start(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_FAULTED);
+    TEST_ASSERT_EQ_INT(WingControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 0U);
+    starts = fake_pwm_starts;
+    TEST_ASSERT_EQ_INT(starts, 1);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1000U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1020U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1400U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_FAULTED);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    WingControl_Stop();
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_FAULTED);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1500U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+}
+
+static void test_right_start_failure_after_pending_latches_without_writes(void)
+{
+    int starts;
+
+    fresh_ready();
+    fake_pwm_fail_start = 1; /* left starts; right HAL start fails when pending resolves */
+    TEST_ASSERT_EQ_INT(WingControl_Start(), ERR_BUSY);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_START_PENDING);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 2U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1320U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
+
+    fake_pwm_natural_update();
+    TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetPendingMask(), 0U);
+    /* ServoControl failure path is responsible for stopping; Wing not yet notified. */
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_START_PENDING);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    starts = fake_pwm_starts;
+    TEST_ASSERT_EQ_INT(starts, 2);
+
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1000U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_FAULTED);
+    TEST_ASSERT_EQ_INT(WingControl_GetFault(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1020U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1400U), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+}
+
+static void test_stopall_failure_cancels_task_but_does_not_claim_hardware_off(void)
+{
+    int starts;
+    uint32_t left_preload;
+    uint32_t right_preload;
+
+    fresh_ready();
+    TEST_ASSERT_EQ_INT(WingControl_Start(), ERR_BUSY);
+    complete_pending_start();
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1000U), ERR_OK);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_RUNNING);
+    starts = fake_pwm_starts;
+    fake_pwm_fail_stop = 0; /* left Servo stop fails; right stop can still execute */
+    WingControl_Stop();
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
+    TEST_ASSERT_EQ_INT(ServoControl_StopAll(), ERR_HW_FAULT);
+    TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_HW_FAULT);
+    /* Failed stop cannot pretend the left output is off. */
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC1E);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
+    left_preload = fake_tim3.compare[0];
+    right_preload = fake_tim3.compare[1];
+    TEST_ASSERT_EQ_INT(left_preload, 0U);
+    TEST_ASSERT_EQ_INT(right_preload, 0U);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1020U), ERR_OK); /* OFF: task writer disabled */
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1400U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], left_preload);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], right_preload);
+    /* A later explicit retry can still stop the hardware; task remains cancelled. */
+    fake_pwm_fail_stop = -1;
+    TEST_ASSERT_EQ_INT(ServoControl_HandleFault(ERR_HW_FAULT), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, 0U);
+    TEST_ASSERT_EQ_INT(WingControl_Poll(1420U), ERR_OK);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 0U);
+    TEST_ASSERT_EQ_INT(fake_pwm_starts, starts);
+}
+
 int main(void)
 {
     test_start_pending_then_both_running_and_phase_outputs();
@@ -275,6 +382,9 @@ int main(void)
     test_duplicate_start_does_not_restart_or_reset_phase();
     test_stop_cancels_pending_and_running_then_poll_never_writes();
     test_manual_running_is_rejected_and_servo_fault_stops_updates();
+    test_left_start_failure_latches_without_periodic_writes();
+    test_right_start_failure_after_pending_latches_without_writes();
+    test_stopall_failure_cancels_task_but_does_not_claim_hardware_off();
     TEST_SUMMARY();
 }
 

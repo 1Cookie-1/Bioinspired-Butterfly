@@ -81,5 +81,19 @@ STOP后Poll无写入、人工运行BUSY、故障后无更新、默认生产未�
 
 这只证明当前主机模型下软件清理语义，不是实物舵机通道安全或真实失败注入结论。
 
+### 启动/停止失败补测（主机）
+
+- `test_wing_control_enabled`（206断言）新增：左路HAL PWM启动失败时Wing与ServoControl
+  均FAULTED/HW_FAULT，CCER/预装载/有效值全零，后续Poll不再启动/写目标；右路在
+  Pending等待后HAL启动失败时ServoControl先锁存并停两路，随后WingPoll也锁存故障，
+  后续不再写；StopAll左路停止失败时Wing任务已OFF不再写，但不会伪报硬件全关，
+  ServoControl故障锁存，清除注入后显式HandleFault重试可停输出。
+- `test_wing_command_integration`（268断言）新增：左路启动失败START返回
+  `FAILED,id,HW_FAULT`且无后续任务；右Pending后启动失败按真实AppLoop顺序先
+  ServoControl故障检查/终态`FAILED,id,HW_FAULT`，App边界取消Wing任务，无后续写；
+  StopAll失败STOP返回`FAILED,id,HW_FAULT`、任务仍OFF、后续Poll不写；
+  重复STOP正常两次各返回STOPPED且无PWM启动。以上均停止故障注入的Fake主机路径，
+  未验证真实舵机安全。
+
 真正启用前仍需确认实际舵机型号版本、50Hz兼容/供电电流、机械可接受安全脉宽和
 固定预设周期/幅值/相位，并进行限流台架验证。本轮未烧录，未做实物动作测试。
