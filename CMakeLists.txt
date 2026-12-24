@@ -50,6 +50,12 @@ set(WING_TRIAL_LEFT_MAX_US "" CACHE STRING "Validated left-wing upper endpoint i
 set(WING_TRIAL_RIGHT_MIN_US "" CACHE STRING "Validated right-wing lower endpoint in microseconds")
 set(WING_TRIAL_RIGHT_MAX_US "" CACHE STRING "Validated right-wing upper endpoint in microseconds")
 
+# Independent bench-only L/R/B test build. Default OFF; no guessed range.
+# WING_PRESET_CONFIGURED remains 0, so this mode never creates a Wing task.
+option(SERVO_BENCH_TEST_BUILD "Build isolated dual-servo bench-test firmware (requires validated common range)" OFF)
+set(SERVO_BENCH_SAFETY_MIN_US "" CACHE STRING "Validated common bench-test safety minimum in microseconds")
+set(SERVO_BENCH_SAFETY_MAX_US "" CACHE STRING "Validated common bench-test safety maximum in microseconds")
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -122,6 +128,10 @@ if(SERVO_CENTER_LAB_BUILD AND WING_RESTRICTED_TRIAL_BUILD)
     message(FATAL_ERROR "SERVO_CENTER_LAB_BUILD and WING_RESTRICTED_TRIAL_BUILD are mutually exclusive.")
 endif()
 
+if(SERVO_BENCH_TEST_BUILD AND (SERVO_CENTER_LAB_BUILD OR WING_RESTRICTED_TRIAL_BUILD))
+    message(FATAL_ERROR "SERVO_BENCH_TEST_BUILD cannot be combined with SERVO_CENTER_LAB_BUILD or WING_RESTRICTED_TRIAL_BUILD.")
+endif()
+
 if(SERVO_CENTER_LAB_BUILD)
     message(WARNING "SERVO_CENTER_LAB_BUILD=ON: bench-only [1500,1500] us firmware; not for production.")
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/servo_center_lab_guard.c)
@@ -172,6 +182,34 @@ if(WING_RESTRICTED_TRIAL_BUILD)
         WING_PRESET_LEFT_MAX_US=${WING_TRIAL_LEFT_MAX_US}U
         WING_PRESET_RIGHT_MIN_US=${WING_TRIAL_RIGHT_MIN_US}U
         WING_PRESET_RIGHT_MAX_US=${WING_TRIAL_RIGHT_MAX_US}U
+    )
+endif()
+
+if(SERVO_BENCH_TEST_BUILD)
+    set(SERVO_BENCH_INPUTS
+        SERVO_BENCH_SAFETY_MIN_US
+        SERVO_BENCH_SAFETY_MAX_US
+    )
+    set(SERVO_BENCH_MISSING "")
+    foreach(SERVO_BENCH_INPUT IN LISTS SERVO_BENCH_INPUTS)
+        if("${${SERVO_BENCH_INPUT}}" STREQUAL "")
+            list(APPEND SERVO_BENCH_MISSING ${SERVO_BENCH_INPUT})
+        elseif(NOT "${${SERVO_BENCH_INPUT}}" MATCHES "^[0-9]+$")
+            message(FATAL_ERROR "${SERVO_BENCH_INPUT} must be a plain non-negative decimal integer; no firmware generated.")
+        endif()
+    endforeach()
+    if(NOT SERVO_BENCH_MISSING STREQUAL "")
+        message(FATAL_ERROR "Servo bench-test build requires validated inputs; missing: ${SERVO_BENCH_MISSING}. No firmware generated.")
+    endif()
+
+    message(WARNING "SERVO_BENCH_TEST_BUILD=ON: bench-only L/R/B test firmware with the supplied common safety range; not production.")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/servo_bench_test_guard.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        SERVO_BENCH_TEST_BUILD=1U
+        SERVO_SAFETY_RANGE_ENABLED=1U
+        SERVO_SAFETY_MIN_PULSE_US=${SERVO_BENCH_SAFETY_MIN_US}U
+        SERVO_SAFETY_MAX_PULSE_US=${SERVO_BENCH_SAFETY_MAX_US}U
+        WING_PRESET_CONFIGURED=0U
     )
 endif()
 

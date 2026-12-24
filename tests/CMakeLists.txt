@@ -110,6 +110,16 @@ target_compile_definitions(test_servo_command_integration PRIVATE
     SERVO_SAFETY_MAX_PULSE_US=1800U)
 add_test(NAME test_servo_command_integration COMMAND test_servo_command_integration)
 
+add_executable(test_servo_bench_mode test_servo_bench_mode.c ${servo_control_test_sources})
+target_include_directories(test_servo_bench_mode BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_servo_bench_mode PRIVATE
+    SERVO_BENCH_TEST_BUILD=1U
+    SERVO_SAFETY_RANGE_ENABLED=1U
+    SERVO_SAFETY_MIN_PULSE_US=1300U
+    SERVO_SAFETY_MAX_PULSE_US=1700U
+    WING_PRESET_CONFIGURED=0U)
+add_test(NAME test_servo_bench_mode COMMAND test_servo_bench_mode)
+
 add_executable(test_wing_control_production test_wing_control.c ../Application/wing_control.c)
 target_include_directories(test_wing_control_production BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
 add_test(NAME test_wing_control_production COMMAND test_wing_control_production)
