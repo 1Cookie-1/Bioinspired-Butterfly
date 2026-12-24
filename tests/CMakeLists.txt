@@ -146,6 +146,20 @@ target_compile_definitions(test_wing_command_integration PRIVATE ${wing_control_
     SERVO_SAFETY_MAX_PULSE_US=1800U)
 add_test(NAME test_wing_command_integration COMMAND test_wing_command_integration)
 
+add_executable(test_wing_partial_target_failure test_wing_partial_target_failure.c
+    fakes/pwm_hal_fake.c ../Application/wing_control.c
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    ../BSP/bsp_pwm/bsp_pwm.c)
+target_include_directories(test_wing_partial_target_failure BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_wing_partial_target_failure PRIVATE
+    WING_PRESET_CONFIGURED=1U WING_PRESET_PERIOD_MS=400U WING_PRESET_UPDATE_MS=20U
+    WING_PRESET_RIGHT_PHASE_MS=150U
+    WING_PRESET_LEFT_MIN_US=1320U WING_PRESET_LEFT_MAX_US=1480U
+    WING_PRESET_RIGHT_MIN_US=1900U WING_PRESET_RIGHT_MAX_US=1960U
+    SERVO_SAFETY_RANGE_ENABLED=1U SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_wing_partial_target_failure COMMAND test_wing_partial_target_failure)
+
 add_executable(test_servo test_servo.c
     fakes/pwm_hal_fake.c ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
 target_include_directories(test_servo BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)

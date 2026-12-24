@@ -65,5 +65,21 @@ Ticket整帧发送：
 STOP后Poll无写入、人工运行BUSY、故障后无更新、默认生产未配置/安全禁用拒绝、
 旧P/L/R/B/S和非法STARTX回归。全部为主机Fake，不是舵机实物动作验证。
 
+### 部分目标写失败补测
+
+`test_wing_partial_target_failure`仅用测试编译参数把合成右路初始目标设在人工测试
+安全窗之外（右1900..1960us、初始1945us；测试窗1200..1800us），左1320us合法。
+它不修改生产配置/Fake行为，实际触发`ServoControl_SetTarget`真实策略失败：
+
+- 直接调用探针：左SetTarget成功，左预装载1320us；右SetTarget返回
+  `ERR_INVALID_PARAM`，右目标未写/仍无效；这是非致命策略拒绝，
+  `ServoControl_GetFault()`仍为ERR_OK，左右均OFF输出、Pending=0。
+- WingControl_Start：左写成功后右失败，立即用现有`ServoControl_StopAll`回退。
+  返回ERR_INVALID_PARAM；Wing状态OFF/fault OK；两路状态OFF、target_valid=false/
+  target_us=0、PendingMask=0；CCER输出关，左右预装载/有效值均0，PWM启动0次。
+  后续0/20/420/UINT32_MAX等Poll返回OK且不再写目标/启动；没有遗留可执行拍翼任务。
+
+这只证明当前主机模型下软件清理语义，不是实物舵机通道安全或真实失败注入结论。
+
 真正启用前仍需确认实际舵机型号版本、50Hz兼容/供电电流、机械可接受安全脉宽和
 固定预设周期/幅值/相位，并进行限流台架验证。本轮未烧录，未做实物动作测试。

@@ -66,7 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 上表为第一版固定预设拍翼软件加入后的Debug/Release固件值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对2034438干净基线：默认OFF Debug Flash+1108 B/RAM链接+8 B，Release Flash+532 B/RAM链接不变；ON Debug Flash+1108 B/RAM+8 B，Release Flash+532 B/RAM不变。增量来自固定拍翼状态/时间推进/整数插值、ServoControl安全接口调用、START/STOP解析与App_Link/App主循环集成。生产Wing参数未配置、未启用动作，未改TIM3/PA6/PA7/安全范围/JY61P。
 
-PC测试：**33个可执行目标、60个CTest场景、273705项断言全部通过（Debug与Release各实测一次）**。本轮新增`test_wing_control_production`9项（生产参数未配置/安全禁用时拒绝无动作）、`test_wing_control_safety_disabled`9项（算法参数启用但安全门禁用仍拒绝无PWM）、`test_wing_control_enabled`135项（合成参数固定曲线、相位、uint32回绕、启动Pending不更新、双路Running、重复START、STOP/S取消及停止后Poll不写）、`test_wing_command_integration`153项（完整UART解析/START-STOP/S响应资源/Ticket/BUSY/取消/故障）；`test_command_parser`扩充精确START/STOP和STARTX等非法边界。旧P/L/R/B/S、App、舵机、USART、协议、诊断及273361项旧回归全部保持。所有参数为明显合成测试夹具，实际舵机参数、安全范围和动作尚未实物验证。
+PC测试：**34个可执行目标、61个CTest场景、273776项断言全部通过（Debug与Release各实测一次）**。新增`test_wing_partial_target_failure`71项仅以测试参数触发真实ServoControl右路策略拒绝，验证左SetTarget已成功的部分状态、Wing非致命ERR_INVALID_PARAM、StopAll回退清两路目标/预装载、状态OFF/fault OK/Pending0、无PWM启动及后续Poll不再写；其余原有`test_wing_control_production`9、`test_wing_control_safety_disabled`9、`test_wing_control_enabled`135、`test_wing_command_integration`153及`test_command_parser`等全部保持。输出为软件构造/主机Fake验证，不是实物舵机动作或安全认证。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 
