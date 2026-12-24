@@ -74,7 +74,7 @@
 - `ServoControl_Init → Servo_Init` 只停止/准备两路并清管理器状态；`ServoControl_Execute` 接收 parser 的 `Command_ParseResult_t`：PING不访问舵机，L/R先校验→预设→非阻塞启动，B先写两路预装载再批量启动，S调用两路 Servo_Stop，不受安全范围开关限制。
 - `Config/servo_safety_config.h` 默认 `SERVO_SAFETY_RANGE_ENABLED=0U`、上下限0，运动/预置/启动全部返回 `ERR_NOT_SUPPORTED` 且不写 PWM；启用时必须通过编译期上下限与定时器窗口检查，闭区间越界返回 `ERR_INVALID_PARAM`。未填商品参数，真实范围仍待确认。
 - 每路状态 `OFF/START_PENDING/RUNNING/FAULTED` 另有 `target_valid/target_us`。Start要求目标有效；运行中仅更新预装载；停止成功清目标，重启前必须重设。硬件失败锁存首因并尝试停两路；停止成功才OFF，失败保留FAULTED，不伪报安全。故障后拒绝 L/R/B，S仍可尝试且不清故障；`App_Fault_Handler` 调 `ServoControl_HandleFault` 同步。
-- `BSP_Pwm_TryStartChannels`/`Servo_TryStartChannels` 是新增非阻塞原语：全部输出禁用时一次UG后批量使能；已有输出运行时登记自然更新等待并立即返回 `ERR_BUSY`，由 `App_Loop` 每轮 `ServoControl_Poll` 推进，超时约41 ms由Tick检查而非忙等。单路 Stop 只取消对应 pending 位并保留其他通道请求；若停止最后活动输出使 CEN=0，后续 Poll 在确认所有输出禁用且未超时后用 UG 提交并续启幸存通道；活动输出存在时绝不强制 UG。旧同步 StartChannel 保留其整批清理/等待语义，不能与异步批次混用。StopAll/HandleFault/fatal 仍全清；硬件失败经 App 检查 `ServoControl_GetFault` 进入 `APP_FAULT_SERVO_EXEC`。
+- `BSP_Pwm_TryStartChannels`/`Servo_TryStartChannels` 是非阻塞原语：全部输出禁用时一次UG后批量使能；已有输出运行时登记自然更新等待并立即返回 `ERR_BUSY`，由 `App_Loop` 每轮 `ServoControl_Poll` 推进。TIM3名义333Hz（3003计数/周期）时超时公式约9 ms，由Tick检查而非忙等。单路 Stop 只取消对应 pending 位并保留其他通道请求；若停止最后活动输出使 CEN=0，后续 Poll 在确认所有输出禁用且未超时后用 UG 提交并续启幸存通道；活动输出存在时绝不强制 UG。旧同步 StartChannel 保留其整批清理/等待语义，不能与异步批次混用。StopAll/HandleFault/fatal 仍全清；硬件失败经 App 检查 `ServoControl_GetFault` 进入 `APP_FAULT_SERVO_EXEC`。
 - 不向通用 Actuator 的单实例 SERVO 槽注册左右两路，避免通道混淆；新的专用管理器和两只显式通道是当前唯一执行路径。无实物反馈，RUNNING只是输出使能状态。
 
 ### USART2 非阻塞发送

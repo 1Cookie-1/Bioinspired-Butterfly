@@ -143,8 +143,8 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
     fake_pwm_advance_ms(7U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 7U * FAKE_PWM_TICKS_PER_MS);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 994U); /* 7000 counts - two 3003 UEVs */
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
@@ -409,11 +409,11 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 800U); /* disabled shadow */
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
     fake_pwm_advance_ms(5U);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 5U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 2994U);
     TEST_ASSERT_EQ_INT(Servo_SetPulseUs(SERVO_ID_LEFT, 1300U), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 1300U);
-    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 800U);
+    TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 0U);
     fake_pwm_clear_calls();
     fake_pwm_fail_start = 0;
     TEST_ASSERT_EQ_INT(Servo_Start(SERVO_ID_LEFT), ERR_HW_FAULT);
@@ -421,18 +421,18 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_pwm_start_mask, 1U);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 1U);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U); /* natural UEV, not a timer disable */
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 988U); /* natural UEV residual, timer still runs */
     TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U); /* rollback cancels preload */
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1300U); /* still disabled */
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 950U);
     TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
     fake_pwm_advance_ms(6U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 6U * FAKE_PWM_TICKS_PER_MS);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 982U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 4);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);

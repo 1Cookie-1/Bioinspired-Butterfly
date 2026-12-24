@@ -275,7 +275,7 @@ int main(void)
     TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH2, 2000U), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH2), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 997U); /* 4000 counts - one 3003 UEV */
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK,
                        TIM_CCER_CC1E | TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
@@ -284,17 +284,17 @@ int main(void)
     TEST_ASSERT_EQ_INT(htim3.ChannelState[0], 1U);
     TEST_ASSERT_EQ_INT(htim3.ChannelState[1], 1U);
 
-    /* 推进到周期中段并停止 LEFT：RIGHT 的使能、CEN 和计数相位必须保留。 */
+    /* 推进跨过两个3003计数自然更新并保留余数；停止LEFT不得扰动RIGHT相位。 */
     fake_pwm_clear_calls();
     fake_pwm_advance_ms(7U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 7U * FAKE_PWM_TICKS_PER_MS);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 1991U); /* 7997 counts - two 3003 UEVs */
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StopChannel(BSP_PWM_CH1), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_pwm_stop_mask, 1U);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 7U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 1991U);
     TEST_ASSERT_EQ_INT(htim3.ChannelState[0], 0U);
     TEST_ASSERT_EQ_INT(htim3.ChannelState[1], 1U);
     TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
@@ -310,7 +310,7 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 7U * FAKE_PWM_TICKS_PER_MS);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 1991U);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
@@ -318,12 +318,12 @@ int main(void)
     /* RIGHT 在 LEFT 停止期间继续计数并自然更新；LEFT 的无效影子值随之清零。 */
     fake_pwm_clear_calls();
     fake_pwm_advance_ms(5U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 12U * FAKE_PWM_TICKS_PER_MS);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 0);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 985U); /* 1991 + 5000 - 2*3003 */
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
     fake_pwm_advance_ms(8U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 2979U); /* 985 + 8000 - 2*3003 */
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 4);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
     TEST_ASSERT_EQ_INT(fake_tim3.compare[1], 2000U);
@@ -335,9 +335,9 @@ int main(void)
     fake_pwm_clear_calls();
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 973U);
     TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 1300U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1300U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
@@ -364,7 +364,7 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 970U);
     TEST_ASSERT_EQ_INT(htim3.ChannelState[0], 0U);
     TEST_ASSERT_EQ_INT(htim3.ChannelState[1], 1U);
     TEST_ASSERT_EQ_INT(fake_tim3.compare[0], 0U);
@@ -373,8 +373,8 @@ int main(void)
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);
     TEST_ASSERT_EQ_INT(fake_pwm_updates_while_enabled, 0);
     fake_pwm_advance_ms(5U);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 5U * FAKE_PWM_TICKS_PER_MS);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 2967U);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 1);
     TEST_ASSERT_EQ_INT(fake_tim3.CCER & TIM_CCER_CCxE_MASK, TIM_CCER_CC2E);
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, TIM_CR1_CEN);
@@ -386,9 +386,9 @@ int main(void)
     TEST_ASSERT_EQ_INT(BSP_Pwm_SetPulse(BSP_PWM_CH1, 1400U), ERR_OK);
     TEST_ASSERT_EQ_INT(BSP_Pwm_StartChannel(BSP_PWM_CH1), ERR_OK);
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 1);
-    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 1);
+    TEST_ASSERT_EQ_INT(fake_pwm_natural_updates, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_forced_updates, 0);
-    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 0U);
+    TEST_ASSERT_EQ_INT(fake_tim3.CNT, 961U);
     TEST_ASSERT_EQ_INT(fake_pwm_start_active[0], 1400U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[0], 1400U);
     TEST_ASSERT_EQ_INT(fake_tim3.active_compare[1], 2000U);

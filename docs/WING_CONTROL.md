@@ -19,6 +19,20 @@ PERIOD/UPDATE/RIGHT_PHASE/LEFT_MIN/LEFT_MAX/RIGHT_MIN/RIGHT_MAX均为0（未配�
 `Config/servo_safety_config.h`仍为ENABLED=0、MIN=0、MAX=0；不得用500–2500us
 官方控制范围替代机械安全范围。
 
+## TIM3候选频率与周期（阶段24）
+
+- 当前TIM3时钟配置名义72MHz，PSC=71，计数1MHz/1µs；ARR=3002，周期3003计数，
+  实际名义333.000333Hz（约3.003ms）。PA6/TIM3_CH1为左，PA7/TIM3_CH2为右；
+  `Servo_SetPulseUs`及ServoControl的脉宽接口仍以1µs计数直接使用，不重写。
+- 333Hz来自第三方资料中的PTK 7465 MG候选控制频率，**尚未得到厂家正式确认**。
+  图片标注500–2500µs/1500µs是控制范围/中位线索，不能推出该频率下机械安全范围。
+  必须等待准确型号厂家资料和限流实物波形/温升/电流验证；仍需实物验证前生产安全门
+  和拍翼参数保持关闭。
+- WingControl第一版固定更新下限仍20ms，不提高刷新率，不修改三角时间推进。
+  PWM每3.003ms可自然更新，但Wing仍每20ms才计算并写下一组预装载，延迟Poll不补发。
+- 测试PWM Fake使用1000计数/ms，3003计数周期保留自然更新后的计数余数，不用整数ms
+  把周期舍入成3或4ms；BSP超时由41ms自动变为约9ms。
+
 ## 模块与调用
 
 - `Application/wing_control.*`：OFF、START_PENDING、RUNNING、FAULTED；保存启动
@@ -29,7 +43,8 @@ PERIOD/UPDATE/RIGHT_PHASE/LEFT_MIN/LEFT_MAX/RIGHT_MIN/RIGHT_MAX均为0（未配�
   周期Poll不更新任何目标。两路均RUNNING且PendingMask==0后的Poll才锚定起点进入
   RUNNING。首轮响应`PENDING,<id>`，随后`STARTED,<id>`。
 - RUNNING时每次Poll最多一次时间差/相位计算及两次SetTarget；仅写预装载，
-  TIM3自然更新生效。更新不快于20ms；uint32毫秒差值支持回绕，延迟Poll不补帧。
+  TIM3自然更新生效。第一版保持20ms更新间隔，不因候选333Hz提高刷新率；uint32
+  毫秒差值支持回绕，延迟Poll不补帧。20ms是本版拍翼配置下限，不是PWM周期常量。
 - `App_Loop`在ServoControl_Poll和故障检查后调用WingControl_Poll。出错时本任务
   先置FAULTED并停止后续写入；App故障边界先WingControl_Stop再走原Servo/PWM停机。
   这不改变JY61P/姿态服务或USART2接收。
@@ -95,5 +110,5 @@ STOP后Poll无写入、人工运行BUSY、故障后无更新、默认生产未�
   重复STOP正常两次各返回STOPPED且无PWM启动。以上均停止故障注入的Fake主机路径，
   未验证真实舵机安全。
 
-真正启用前仍需确认实际舵机型号版本、50Hz兼容/供电电流、机械可接受安全脉宽和
+真正启用前仍需确认实际舵机型号版本、候选333Hz兼容/供电电流、机械可接受安全脉宽和
 固定预设周期/幅值/相位，并进行限流台架验证。本轮未烧录，未做实物动作测试。

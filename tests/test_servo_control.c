@@ -383,7 +383,7 @@ static void test_pending_timeout_cancels_and_stops(void)
     TEST_ASSERT_EQ_INT(ServoControl_Execute(&parsed), ERR_BUSY);
     get_status(SERVO_ID_RIGHT, &right);
     TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_START_PENDING);
-    fake_pwm_advance_ms(41U);
+    fake_pwm_advance_ms(8U); /* Poll advances tick once: reaches9ms timeout */
     TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_TIMEOUT);
     fake_pwm_block_updates = false;
     get_status(SERVO_ID_LEFT, &left);

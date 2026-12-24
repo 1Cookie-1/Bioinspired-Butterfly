@@ -13,7 +13,7 @@
 #if WING_PRESET_CONFIGURED
 _Static_assert(WING_PRESET_PERIOD_MS >= 2U, "Preset period must be positive.");
 _Static_assert(WING_PRESET_UPDATE_MS >= 20U,
-               "Preset updates must not be faster than one 20 ms PWM frame.");
+               "First-version wing target updates keep the 20 ms minimum interval.");
 _Static_assert(WING_PRESET_PERIOD_MS >= (2U * WING_PRESET_UPDATE_MS),
                "Preset needs at least two target updates per period.");
 _Static_assert(WING_PRESET_RIGHT_PHASE_MS < WING_PRESET_PERIOD_MS,

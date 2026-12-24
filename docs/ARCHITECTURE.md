@@ -101,3 +101,5 @@ docs/
 后续轮次在用户代码中增加舵机与 UART 模块；第三阶段使 `MX_USART2_UART_Init` 返回 HAL 状态并添加 USART2 IRQHandler；第四阶段同样使 `MX_USART1_UART_Init` 返回 HAL 状态、添加 USART1 IRQHandler/USART1 调试发送；第五阶段在现有 UART BSP 内增加 USART2 Echo 非阻塞发送并继续复用原 USART2 IRQHandler；第六阶段新增纯逻辑 `Modules/protocol` 有界解析层，将应用层原样 Echo 改为文本指令响应，未改变 UART BSP、`.ioc`、引脚、波特率或外设参数。NVIC 由 BSP 运行时管理。HAL/CMSIS 库本体、启动文件与链接脚本始终未修改。未执行 Git 提交、分支创建或远程推送。
 
 第一版固定预设拍翼软件增加`Application/wing_control.*`与`Config/wing_config.h`（生产全为未配置哨兵）。App_Link保留P/L/R/B/S并新增精确START/STOP；START经ServoControl安全门预设初始左右目标后沿用非阻塞启动，等待启动期间不更新周期目标；仅双路RUNNING且PendingMask==0后锚定时间推进，uint32回绕安全，每Poll至多两次ServoControl_SetTarget写预装载。STOP/S先WingControl_Stop清任务再原StopAll，App故障边界先取消任务；不接JY61P、无MODE/PID、无失联心跳。详见[`WING_CONTROL.md`](WING_CONTROL.md)。
+
+阶段24仅将TIM3频率候选项调整为第三方资料标注的333Hz：PSC71保持1µs计数，ARR3002周期3003计数，名义333.0003Hz。PWM Fake保留3.003ms周期的小数余数；Wing保持20ms更新间隔与三角算法，不启用生产参数/安全门，PA6/PA7和其他外设不变。候选频率仍待厂家与实物验证。

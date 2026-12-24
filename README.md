@@ -12,6 +12,8 @@ USART2（PA2/PA3，9600 8N1）由`BSP_Uart_Init`运行：NVIC中断接收单字�
 
 第一版固定预设拍翼控制已提供软件实现与主机测试：保留P/L/R/B/S，新增精确命令START/STOP；经现有ServoControl安全门与UART响应/Ticket非阻塞运行。生产默认安全禁用且`Config/wing_config.h`拍翼参数未配置，START会拒绝且不写PWM；没有MODE/PID/姿态闭环，蓝牙失联不会自动停止。详见[`docs/WING_CONTROL.md`](docs/WING_CONTROL.md)，实物参数与动作仍未确认。
 
+TIM3当前按候选PTK 7465 MG第三方333Hz资料适配：PSC=71保持1µs计数，ARR=3002、每周期3003计数，名义333.0003Hz；PA6/PA7映射、舵机接口、WingControl的20ms固定更新节奏及全部生产安全禁用状态未改。333Hz是否适合准确舵机版本仍需厂家资料和实物验证。
+
 当前 PC 端测试：
 
 ```powershell

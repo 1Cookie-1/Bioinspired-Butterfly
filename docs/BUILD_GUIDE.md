@@ -66,6 +66,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 上表为第一版固定预设拍翼软件加入后的Debug/Release固件值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对2034438干净基线：默认OFF Debug Flash+1108 B/RAM链接+8 B，Release Flash+532 B/RAM链接不变；ON Debug Flash+1108 B/RAM+8 B，Release Flash+532 B/RAM不变。增量来自固定拍翼状态/时间推进/整数插值、ServoControl安全接口调用、START/STOP解析与App_Link/App主循环集成。生产Wing参数未配置、未启用动作，未改TIM3/PA6/PA7/安全范围/JY61P。
 
+阶段24将TIM3候选周期改为ARR=3002/PSC71、每周期3003计数、名义333.0003Hz（第三方资料候选，未获厂家正式确认），PA6/PA7映射和生产安全门/拍翼配置保持关闭；默认Debug/Release Flash与RAM实测数值不变。PWM Fake改为1ms累加1000计数、扣除完整3003周期并保留余数，时序测试和约9ms更新超时边界已同步；测试数量仍为34目标/61场景/273962断言。
+
 PC测试：**34个可执行目标、61个CTest场景、273962项断言全部通过（Debug与Release各实测一次）**。`test_wing_partial_target_failure`71项以测试参数触发真实右路SetTarget策略拒绝并验证回退；扩充后`test_wing_control_enabled`206项含左PWM启动失败、右路Pending后启动失败、StopAll失败但任务已取消；`test_wing_command_integration`268项含左/右启动失败响应、重复STOP幂等、StopAll失败返回FAILED且不重写目标。其余`test_wing_control_production`9、`test_wing_control_safety_disabled`9等全部保持。输出为软件构造/主机Fake验证，不是实物舵机动作或安全认证。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。

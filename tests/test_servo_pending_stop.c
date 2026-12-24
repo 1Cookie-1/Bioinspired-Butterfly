@@ -340,7 +340,7 @@ static void test_running_timer_timeout_boundary_preserved(void)
     fresh_ready();
     left_running_right_pending();
     fake_pwm_block_updates = true;
-    fake_pwm_advance_ms(39U);
+    fake_pwm_advance_ms(7U); /* timeout is 9ms for 3003us period: 8ms elapsed <9 */
     TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_BUSY);
     status(SERVO_ID_RIGHT, &right);
     TEST_ASSERT_EQ_INT(right.state, SERVO_CONTROL_START_PENDING);
@@ -378,7 +378,7 @@ static void test_stopped_timer_survivor_still_times_out(void)
     TEST_ASSERT_EQ_INT(fake_tim3.CR1 & TIM_CR1_CEN, 0U);
     TEST_ASSERT_EQ_INT(BSP_Pwm_GetPendingStartMask(), BSP_PWM_CHANNEL_MASK(BSP_PWM_CH2));
     fake_pwm_clear_calls();
-    fake_pwm_advance_ms(40U); /* No timer running: time advances without any UEV. */
+    fake_pwm_advance_ms(8U); /* No UEV; Poll's HAL_GetTick makes elapsed 9ms. */
 
     TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_TIMEOUT);
     status(SERVO_ID_LEFT, &left);

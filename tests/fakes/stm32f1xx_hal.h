@@ -121,9 +121,9 @@ extern uint32_t fake_pwm_tick_ms;
 #define TIM_EVENTSOURCE_UPDATE 0x0001U
 #define TIM_CR1_CEN 0x0001U
 
-/* Current TIM3/CubeMX setting: 1 MHz counter, ARR=19999, update every 20 ms. */
+/* Current TIM3/CubeMX setting: 1 MHz counter, ARR=3002, 3003 ticks per frame. */
 #define FAKE_PWM_TICKS_PER_MS 1000U
-#define FAKE_PWM_PERIOD_TICKS 20000U
+#define FAKE_PWM_PERIOD_TICKS 3003U
 
 #define __HAL_RCC_TIM3_IS_CLK_ENABLED() (fake_clock_enabled)
 #define __HAL_TIM_SET_COMPARE(__HANDLE__, __CHANNEL__, __VALUE__) \

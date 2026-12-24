@@ -74,14 +74,26 @@ void fake_pwm_natural_update(void)
 
 void fake_pwm_advance_ms(uint32_t ms)
 {
+    uint64_t counts;
+    uint32_t events;
+
     fake_pwm_tick_ms += ms;
     if (fake_pwm_block_updates || (fake_tim3.CR1 & TIM_CR1_CEN) == 0U) { return; }
 
-    for (uint32_t i = 0U; i < ms; ++i) {
-        fake_tim3.CNT += FAKE_PWM_TICKS_PER_MS;
-        if (fake_tim3.CNT >= FAKE_PWM_PERIOD_TICKS) {
-            fake_pwm_natural_update();
-        }
+    /*
+     * Timer counting is not quantized to whole milliseconds: 1000 counts/ms
+     * against a 3003-count period yields updates at 3.003ms, 6.006ms, ...
+     * Preserve the residual CNT after each event instead of rounding the
+     * period to 3 or 4 ms.
+     */
+    counts = (uint64_t)fake_tim3.CNT + ((uint64_t)ms * FAKE_PWM_TICKS_PER_MS);
+    events = (uint32_t)(counts / FAKE_PWM_PERIOD_TICKS);
+    if (events != 0U) {
+        fake_pwm_natural_updates += (int)events;
+        apply_update_event(); /* same preload transfer for each unobserved event */
+        fake_tim3.CNT = (uint32_t)(counts % FAKE_PWM_PERIOD_TICKS);
+    } else {
+        fake_tim3.CNT = (uint32_t)counts;
     }
 }
 

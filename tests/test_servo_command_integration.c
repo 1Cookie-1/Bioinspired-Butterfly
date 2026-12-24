@@ -240,7 +240,7 @@ static void test_async_failure_single_failed_and_fault_drain(void)
     TEST_ASSERT_EQ_INT(App_Link_Service(), ERR_OK);
     fake_uart2_reset_capture();
     fake_pwm_block_updates = true;
-    fake_pwm_advance_ms(39U);
+    fake_pwm_advance_ms(7U); /* 9ms timeout: first Poll sees8ms <9, next 9ms */
     TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_BUSY);
     TEST_ASSERT_EQ_INT(ServoControl_Poll(), ERR_TIMEOUT);
     TEST_ASSERT_EQ_INT(ServoControl_GetFault(), ERR_TIMEOUT);
