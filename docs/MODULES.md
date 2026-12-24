@@ -23,7 +23,7 @@
 | `Application/attitude_service.*` | `App_Init`初始化、`App_Loop`每轮最多返回32字节推进解析；独立三组收帧时间，全部在250ms内才valid；检测BSP epoch变化即放弃解析残缺候选并清除新鲜度，超时/错误/环满保留最后值供诊断但valid=false/stale=true；快照可看到未Poll的epoch变化；初始化/接收故障局部可重试、不进入App/UART2故障边界；只读快照与统计 | **主机替身验证**（含跨断点伪校验帧阻断）；未接姿态控制、未实物验证 |
 | `Application/jy61_diag.*`、`Config/jy61_diag_config.h` | 默认关闭的临时JY61P诊断输出；启用时经AttitudeService/BSP getter只读，每100..200ms（默认200）最多一组：四条基组（三轴/角度、有效/校验/环溢出、HAL分类、恢复/RX）+一次性两行CFG（PCLK1/Init/BRR/CR/CRH）+一次RAW FIRST +非零原始错误累计每1000ms低频一行。最多8×128静态待发，现有USART1 TryWriteFrame整帧非阻塞、NO_SPACE保留；不直接碰USART3/2或舵机 | **主机运行期寄存器Fake、开关/OFF体积/固定边界与固件构建**；实物CFG/SR/PC输出待验证 |
 | `Application/wing_control.*`、`Config/wing_config.h` | 第一版固定预设拍翼监督；默认参数未配置（0哨兵），只配置非零不足启用，仍必须过ServoControl安全门。保存OFF/START_PENDING/RUNNING/FAULTED与时间戳；初始目标经安全接口预置，启动Pending不写周期目标，双路RUNNING且无Pending才按整数三角固定曲线更新，uint32回绕、有界非阻塞；STOP先清任务再由原StopAll停机，故障边界也先取消任务。无HAL/TIM/CCR直接访问、无MODE/PID/姿态/失联检测 | **主机生产拒绝、安全禁用及合成参数算法/集成测试**；生产仍不可拍翼，实物参数/安全范围/动作待确认 |
-| `Application/app_link.*` | 阶段3响应适配：保留UART消费/调试镜像/Parser；PONG与ERR保持；L/R/B先原子预约普通槽+T+ID并检查执行状态，再调用ServoControl并映射REJECTED/ACCEPTED/STARTED/PENDING/FAILED；S始终StopAll、旧pending取消与E结果；Ticket完成/失效后释放资源；普通资源满持续消费RX并丢弃非动作回复/未执行动作，记录统计；Servo故障后非阻塞有界泵送关键终态。 | **已实现并通过主机测试**；默认安全禁用不变、无实物确认；普通饱和可静默UNKNOWN、不保证发送期限 |
+| `Application/app_link.*` | UART消费/调试镜像/Parser和资源/Ticket响应：PING回PONG；语法错误回ERR；L/R/B经ServoControl映射REJECTED/ACCEPTED/STARTED/PENDING/FAILED；START经WingControl回UNCONFIGURED/OUT_OF_RANGE/BUSY/FAULTED或PENDING后STARTED/FAILED，运行重复START回ACCEPTED，启动Pending重复回原事务PENDING；STOP与S共用入口，先WingControl_Stop取消任务及原pending，再StopAll并回STOPPED/FAILED。普通资源饱和继续有界消费RX并可能丢弃非动作回复；故障后非阻塞有界泵送关键终态，不保证实时送达。 | **已实现并通过主机测试**；默认安全禁用/STOP接口无实物确认；真实JDY-31断连不会自动停 |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |
 | `Common/error_code.*` | 统一错误码枚举与名称字符串 | **已实现**（有 PC 测试） |
@@ -64,10 +64,10 @@
 ### 短指令解析与响应格式
 
 - `Command_Parser_t` 由 `App_Link_Poll` 主循环持有并逐字节推进；最多保存 32 个命令字符，内部另留 1 字节给 CRLF 的可选 `\r`。`\n` 是结束符，紧邻其前的一个 `\r` 被忽略；孤立的 `\r` 属于非法字符。未到 LF 不产生响应，跨多次 Poll/多次 UART 接收的字节在同一解析上下文延续。
-- 合法语法：`P`、`S` 必须单独成行；`L数字`、`R数字`、`B数字` 必须有至少一位 ASCII `0..9`，无符号十进制值必须在 `uint32_t` 范围。参数仅为存储表示范围，解析器不规定舵机行程/安全脉宽：0、1500、2500、4294967295 等合法数字都只标记语法成功，不存在“1500 已确认安全”的假设。
-- 空行、未知/小写命令、`P`/`S` 后附内容、超长行（超过 32 命令字符）返回 `COMMAND_PARSE_ERR_COMMAND`；参数缺失、任意非数字（含多余分隔符、空格、符号、字母、第二个参数）或数值溢出返回 `COMMAND_PARSE_ERR_PARAM`。超长行处于 overflow 时继续忽略到 LF，LF 返回错误并清零行上下文，下一行可正常解析。
-- `App_Link_Poll` 映射语法响应：PING → `PONG\r\n`；语法合法 L/R/B/S → `OK,PARSED\r\n`；解析错误按原文本。对 L/R/B/S，在回复前调用 `ServoControl_Execute`；执行层报告的安全拒绝/待启动不改变文本，真正硬件失败则不回复成功文本并返回 App。响应仍走现有 USART2 非阻塞队列。
-- **执行边界：**解析器仍无执行回调；`App_Link` 不直接调用 `Servo_*`/`BSP_Pwm_*`，只调用 `ServoControl`。生产默认范围禁用时 L/R/B 不动作，S实际停两路；`OK,PARSED` 永远只表示语法成功，不证明安全策略接受、已执行或到位。启用测试夹具范围及预期结果只属于主机测试，不是对真实舵机的许可。
+- 合法语法：精确无参数命令`P`、`S`、`START`、`STOP`必须单独成行（大小写敏感）；`L数字`、`R数字`、`B数字`必须有至少一位ASCII `0..9`，无符号十进制值必须在`uint32_t`范围。参数仅为存储表示范围，解析器不规定舵机行程/安全脉宽：0、1500、2500、4294967295等合法数字只标记语法成功，不存在“1500已确认安全”的假设。
+- 空行、未知/小写命令、`START`/`STOP`附多余字符、`P`/`S`后附内容、超长行（超过32命令字符）返回`COMMAND_PARSE_ERR_COMMAND`；参数缺失、任意非数字（含多余分隔符、空格、符号、字母、第二个参数）或数值溢出返回`COMMAND_PARSE_ERR_PARAM`。超长行处于overflow时继续忽略到LF，LF返回错误并清零行上下文，下一行可正常解析。
+- `App_Link_Poll`响应：PING→`PONG\r\n`；解析错误→`ERR,COMMAND\r\n`/`ERR,PARAM\r\n`。动作命令走执行和资源层：L/R/B映射`STARTED/ACCEPTED/PENDING/REJECTED/FAILED`；生产未配置START→`REJECTED,<id>,UNCONFIGURED`，启用测试夹具后新START先`PENDING,<id>`再`STARTED,<id>`，运行重复START→`ACCEPTED,<id>`；STOP/S→`STOPPED,<id>`（硬件停止失败→`FAILED,<id>,HW_FAULT`）。后续终态异步入队，不再发送`OK,PARSED`。
+- **执行边界：**解析器仍无执行回调；`App_Link`不直接调用`Servo_*`/`BSP_Pwm_*`，只调用`WingControl`或`ServoControl`。生产默认范围/预设禁用时L/R/B/START不产生目标动作，S/STOP仍尝试StopAll；响应成功词只表示对应软件层返回结果，不证明舵机已到位或真实硬件已断能。启用测试夹具范围及预期结果只属于主机测试，不是对真实舵机的许可。
 
 ### 舵机执行管理层
 

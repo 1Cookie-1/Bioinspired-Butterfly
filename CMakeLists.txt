@@ -31,6 +31,12 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 # Temporary JY61P USART1 diagnostics are opt-in for bring-up/test builds only.
 option(JY61_DIAG_ENABLE "Enable temporary JY61P diagnostics on USART1" OFF)
 
+# Non-production bench-only 1500 us midpoint build. Default OFF; this option
+# must never be enabled in a formal Debug/Release production artifact.
+# The production headers remain unchanged; these definitions apply only to the
+# firmware target in an explicitly separate CMake build directory.
+option(SERVO_CENTER_LAB_BUILD "Build isolated bench-only servo center firmware (never production)" OFF)
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -97,6 +103,18 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
 
 if(JY61_DIAG_ENABLE)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE JY61_DIAG_ENABLE=1U)
+endif()
+
+if(SERVO_CENTER_LAB_BUILD)
+    message(WARNING "SERVO_CENTER_LAB_BUILD=ON: bench-only [1500,1500] us firmware; not for production.")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/servo_center_lab_guard.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        SERVO_CENTER_LAB_BUILD=1U
+        SERVO_SAFETY_RANGE_ENABLED=1U
+        SERVO_SAFETY_MIN_PULSE_US=1500U
+        SERVO_SAFETY_MAX_PULSE_US=1500U
+        WING_PRESET_CONFIGURED=0U
+    )
 endif()
 
 # Remove wrong libob.a library dependency when using cpp files
