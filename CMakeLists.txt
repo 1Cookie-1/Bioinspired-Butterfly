@@ -54,6 +54,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Application/app_state.c
     Application/attitude_service.c
     Application/jy61_diag.c
+    Application/wing_control.c
     BSP/bsp_board/bsp_board.c
     BSP/bsp_gpio/bsp_gpio.c
     BSP/bsp_pwm/bsp_pwm.c

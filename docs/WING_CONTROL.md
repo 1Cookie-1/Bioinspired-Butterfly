@@ -1,0 +1,69 @@
+# 第一版固定预设拍翼控制（软件）
+
+## 状态与安全边界
+
+本轮只完成可测试软件：固定预设拍翼监督器、START/STOP入口、主循环和故障清理。
+**真实硬件拍翼参数与生产安全范围尚未配置，因此生产固件的START会被拒绝，不能
+产生舵机动作。** 不包含MODE、PID、姿态闭环或JY61P接入，不改变TIM3、PA6/PA7、
+PWM底层、Servo/ServoControl原逻辑或旧P/L/R/B/S。
+
+`Config/wing_config.h`默认：
+
+```text
+WING_PRESET_CONFIGURED=0
+PERIOD/UPDATE/RIGHT_PHASE/LEFT_MIN/LEFT_MAX/RIGHT_MIN/RIGHT_MAX均为0（未配置哨兵）
+```
+
+非零数值未作为真实参数写入生产配置。0不是中位/脉宽或频率，也不能关闭安全门。
+只有测试目标通过编译定义提供人工合成参数；这些值只验证算法，不代表真实机构。
+`Config/servo_safety_config.h`仍为ENABLED=0、MIN=0、MAX=0；不得用500–2500us
+官方控制范围替代机械安全范围。
+
+## 模块与调用
+
+- `Application/wing_control.*`：OFF、START_PENDING、RUNNING、FAULTED；保存启动
+  时间戳和上次更新；在固定节拍用整数三角插值计算左右目标，只调用
+  `ServoControl_SetTarget/Start`和读取ServoControl状态，不访问HAL/TIM/CCR/GPIO。
+- 只有安全门接受目标、左右原先均OFF且无人工动作/Pending，才预置初始左右目标。
+  先经既有非阻塞启动路径启动左路，右路等待自然更新时保持START_PENDING，期间
+  周期Poll不更新任何目标。两路均RUNNING且PendingMask==0后的Poll才锚定起点进入
+  RUNNING。首轮响应`PENDING,<id>`，随后`STARTED,<id>`。
+- RUNNING时每次Poll最多一次时间差/相位计算及两次SetTarget；仅写预装载，
+  TIM3自然更新生效。更新不快于20ms；uint32毫秒差值支持回绕，延迟Poll不补帧。
+- `App_Loop`在ServoControl_Poll和故障检查后调用WingControl_Poll。出错时本任务
+  先置FAULTED并停止后续写入；App故障边界先WingControl_Stop再走原Servo/PWM停机。
+  这不改变JY61P/姿态服务或USART2接收。
+
+## 命令与响应
+
+P/L/R/B/S原语义保留。新增仅无参数精确行`START`、`STOP`（LF/CRLF；STARTX、start、
+START空格等非法）。STOP与S映射同一停止入口。响应仍经ResponseResources和UART
+Ticket整帧发送：
+
+- 新START且安全/预设拒绝：`REJECTED,<id>,UNCONFIGURED`，无CCR/PWM启动写。
+- 新START被接受：`PENDING,<id>`，然后终态`STARTED,<id>`；等待失效则现有
+  `FAILED,<id>,...`路径。人工L/R/B在运行时START拒绝`REJECTED,<id>,BUSY`。
+- RUNNING重复START：`ACCEPTED,<id>`，不重置起点/不重新写初始目标/不重复启动。
+  START_PENDING重复START：用普通响应槽再次回`PENDING,<原id>`，不消耗第二个
+  事务ID、不改任务，也不覆盖原Pending事务。
+- S或STOP：先`WingControl_Stop`清任务，再原`ServoControl_StopAll`。正常回
+  `STOPPED,<id>`；若取消原START pending，按既有规则原事务`CANCELED,原id`，新停止
+  结果用E槽。之后任何Poll都不再写CCR。
+- 故障锁存后START返回失败/拒绝，不再周期更新；只复位重新初始化可清除。
+
+## 失联限制
+
+没有手机链路心跳或超时检测。蓝牙断开/静默**不会自动STOP**；成功START后固定预设
+会继续到STOP/S、故障或掉电。不得把本版本描述为具有失联保护。
+
+## 主机测试与待确认
+
+测试目标仅使用合成时间400ms、更新20ms、右路相位150ms、左右低/高端点
+1320/1480、1340/1460us，以及仅测试的1200–1800us安全窗口。它们是明显人工夹具，
+不是PTK 7465 MG真实规格或翼面允许范围。测试覆盖初始/周期相位、uint32回绕、
+启动Pending不更新、双路Running后才更新、重复START、STOP/S运行及等待中取消、
+STOP后Poll无写入、人工运行BUSY、故障后无更新、默认生产未配置/安全禁用拒绝、
+旧P/L/R/B/S和非法STARTX回归。全部为主机Fake，不是舵机实物动作验证。
+
+真正启用前仍需确认实际舵机型号版本、50Hz兼容/供电电流、机械可接受安全脉宽和
+固定预设周期/幅值/相位，并进行限流台架验证。本轮未烧录，未做实物动作测试。

@@ -38,7 +38,8 @@ typedef enum {
     COMMAND_ID_LEFT_PULSE,
     COMMAND_ID_RIGHT_PULSE,
     COMMAND_ID_BOTH_PULSE,
-    COMMAND_ID_STOP
+    COMMAND_ID_STOP,
+    COMMAND_ID_WING_START
 } Command_Id_e;
 
 /** 一次解析的结果；仅 OK 时 id 有效，L/R/B 时 value 有效，其余为 0。 */

@@ -47,6 +47,10 @@ static void test_all_valid_commands_and_line_endings(void)
     expect_ok("P\r\n", COMMAND_ID_PING, 0U);
     expect_ok("S\n", COMMAND_ID_STOP, 0U);
     expect_ok("S\r\n", COMMAND_ID_STOP, 0U);
+    expect_ok("STOP\n", COMMAND_ID_STOP, 0U);
+    expect_ok("STOP\r\n", COMMAND_ID_STOP, 0U);
+    expect_ok("START\n", COMMAND_ID_WING_START, 0U);
+    expect_ok("START\r\n", COMMAND_ID_WING_START, 0U);
 
     expect_ok("L0\n", COMMAND_ID_LEFT_PULSE, 0U);
     expect_ok("L1500\r\n", COMMAND_ID_LEFT_PULSE, 1500U);
@@ -73,7 +77,12 @@ static void test_empty_unknown_and_illegal_command(void)
     expect_status("P1\n", COMMAND_PARSE_ERR_COMMAND);
     expect_status("S1\n", COMMAND_PARSE_ERR_COMMAND);
     expect_status("PONG\n", COMMAND_PARSE_ERR_COMMAND);
-    expect_status("STOP\n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("STARTX\n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("XSTART\n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("START \n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("STOP1\n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("stop\n", COMMAND_PARSE_ERR_COMMAND);
+    expect_status("STAR\r\n", COMMAND_PARSE_ERR_COMMAND);
     expect_status("P\rX\n", COMMAND_PARSE_ERR_COMMAND);
     expect_status("P\r\r\n", COMMAND_PARSE_ERR_COMMAND);
     static const uint8_t embedded_nul[] = {'P', 0x00U, '\n'};

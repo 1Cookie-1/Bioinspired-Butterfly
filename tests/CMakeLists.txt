@@ -99,7 +99,7 @@ add_test(NAME test_servo_pending_stop COMMAND test_servo_pending_stop)
 
 add_executable(test_servo_command_integration test_servo_command_integration.c
     fakes/uart_hal_fake.c fakes/pwm_hal_fake.c
-    ../Application/app_link.c ../Modules/protocol/command_parser.c
+    ../Application/app_link.c ../Application/wing_control.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
@@ -109,6 +109,42 @@ target_compile_definitions(test_servo_command_integration PRIVATE
     SERVO_SAFETY_MIN_PULSE_US=1200U
     SERVO_SAFETY_MAX_PULSE_US=1800U)
 add_test(NAME test_servo_command_integration COMMAND test_servo_command_integration)
+
+add_executable(test_wing_control_production test_wing_control.c ../Application/wing_control.c)
+target_include_directories(test_wing_control_production BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+add_test(NAME test_wing_control_production COMMAND test_wing_control_production)
+
+set(wing_control_test_sources test_wing_control.c fakes/pwm_hal_fake.c
+    ../Application/wing_control.c ../Modules/servo_control/servo_control.c
+    ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
+set(wing_control_test_definitions
+    WING_PRESET_CONFIGURED=1U WING_PRESET_PERIOD_MS=400U WING_PRESET_UPDATE_MS=20U
+    WING_PRESET_RIGHT_PHASE_MS=150U
+    WING_PRESET_LEFT_MIN_US=1320U WING_PRESET_LEFT_MAX_US=1480U
+    WING_PRESET_RIGHT_MIN_US=1340U WING_PRESET_RIGHT_MAX_US=1460U)
+add_executable(test_wing_control_safety_disabled ${wing_control_test_sources})
+target_include_directories(test_wing_control_safety_disabled BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_wing_control_safety_disabled PRIVATE ${wing_control_test_definitions})
+add_test(NAME test_wing_control_safety_disabled COMMAND test_wing_control_safety_disabled)
+
+add_executable(test_wing_control_enabled ${wing_control_test_sources})
+target_include_directories(test_wing_control_enabled BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_wing_control_enabled PRIVATE ${wing_control_test_definitions}
+    SERVO_SAFETY_RANGE_ENABLED=1U SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_wing_control_enabled COMMAND test_wing_control_enabled)
+
+add_executable(test_wing_command_integration test_wing_command_integration.c
+    fakes/uart_hal_fake.c fakes/pwm_hal_fake.c
+    ../Application/app_link.c ../Application/wing_control.c
+    ../Modules/protocol/command_parser.c ../Modules/response/response_resources.c
+    ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
+    ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
+target_include_directories(test_wing_command_integration BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/fakes)
+target_compile_definitions(test_wing_command_integration PRIVATE ${wing_control_test_definitions}
+    SERVO_SAFETY_RANGE_ENABLED=1U SERVO_SAFETY_MIN_PULSE_US=1200U
+    SERVO_SAFETY_MAX_PULSE_US=1800U)
+add_test(NAME test_wing_command_integration COMMAND test_wing_command_integration)
 
 add_executable(test_servo test_servo.c
     fakes/pwm_hal_fake.c ../Modules/servo/servo.c ../BSP/bsp_pwm/bsp_pwm.c)
@@ -121,7 +157,7 @@ target_include_directories(test_bsp_uart BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME test_bsp_uart COMMAND test_bsp_uart)
 
 add_executable(test_app_link test_app_link.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Application/wing_control.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
@@ -129,7 +165,7 @@ target_include_directories(test_app_link BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME test_app_link COMMAND test_app_link)
 
 add_executable(test_uart_debug test_uart_debug.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Application/wing_control.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
@@ -158,7 +194,7 @@ add_executable(test_response_resources test_response_resources.c
 add_test(NAME test_response_resources COMMAND test_response_resources)
 
 add_executable(test_app_protocol test_app_protocol.c
-    fakes/uart_hal_fake.c ../Application/app_link.c ../Modules/protocol/command_parser.c
+    fakes/uart_hal_fake.c ../Application/app_link.c ../Application/wing_control.c ../Modules/protocol/command_parser.c
     ../Modules/response/response_resources.c
     ../Modules/servo_control/servo_control.c ../Modules/servo/servo.c
     fakes/pwm_hal_fake.c ../BSP/bsp_pwm/bsp_pwm.c ../BSP/bsp_uart/bsp_uart.c ../BSP/bsp_jy61_uart/bsp_jy61_uart.c)
@@ -166,7 +202,7 @@ target_include_directories(test_app_protocol BEFORE PRIVATE ${CMAKE_CURRENT_SOUR
 add_test(NAME test_app_protocol COMMAND test_app_protocol)
 
 add_executable(test_common_and_app test_common_and_app.c
-    ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c
+    ../Application/app.c ../Application/app_state.c ../Application/app_scheduler.c ../Application/wing_control.c
     ../Common/common_time.c ../Modules/actuator/actuator.c)
 foreach(scenario normal queue_fault external_fault actuator_fault uart_fault)
     add_test(NAME test_common_and_app_${scenario} COMMAND test_common_and_app ${scenario})

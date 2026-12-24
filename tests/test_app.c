@@ -16,6 +16,7 @@ static TimeMs_t fake_now;
 static ErrorCode_e run_result;
 static ErrorCode_e actuator_stop_result;
 static ErrorCode_e link_result;
+static int wing_inits, wing_stops, wing_polls;
 static char order[16];
 static unsigned order_count;
 
@@ -28,6 +29,10 @@ ErrorCode_e ServoControl_Init(void) { track('V'); ++servo_calls; return strcmp(s
 ErrorCode_e ServoControl_Poll(void) { return ERR_OK; }
 ErrorCode_e ServoControl_GetFault(void) { return ERR_OK; }
 ErrorCode_e ServoControl_HandleFault(ErrorCode_e reason) { (void)reason; return ERR_OK; }
+void WingControl_Init(void) { ++wing_inits; }
+void WingControl_Stop(void) { ++wing_stops; }
+ErrorCode_e WingControl_Poll(TimeMs_t now_ms) { (void)now_ms; ++wing_polls; return ERR_OK; }
+ErrorCode_e WingControl_GetFault(void) { return ERR_OK; }
 ErrorCode_e BSP_Uart_Init(void) { track('U'); ++uart_calls; return strcmp(stage,"uart_init")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_DebugUart_Init(void) { track('D'); ++debug_calls; return strcmp(stage,"debug_init")==0 ? ERR_HW_FAULT : ERR_OK; }
 ErrorCode_e BSP_Pwm_Stop(void) { ++stop_calls; return stop_result; }
@@ -88,6 +93,7 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(board_calls, 1);
         TEST_ASSERT_EQ_INT(pwm_calls, 1);
         TEST_ASSERT_EQ_INT(servo_calls, 1);
+        TEST_ASSERT_EQ_INT(wing_inits, 1);
         TEST_ASSERT_EQ_INT(uart_calls, 1);
         TEST_ASSERT_EQ_INT(debug_calls, 1);
         TEST_ASSERT_EQ_INT(time_calls, 1);
@@ -100,6 +106,7 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(uart_calls, 1);
         TEST_ASSERT_EQ_INT(debug_calls, 1);
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_OK);
+        TEST_ASSERT_EQ_INT(wing_polls, 1);
         TEST_ASSERT_EQ_INT(sched_run_calls, 1);
         TEST_ASSERT_EQ_INT(link_calls, 1);
         run_result=ERR_BUSY;
@@ -109,6 +116,7 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(stop_calls, 1);
         TEST_ASSERT_EQ_INT(actuator_latch_calls, 1);
         TEST_ASSERT_EQ_INT(uart_abort_calls, 1);
+        TEST_ASSERT(wing_stops >= 1);
         TEST_ASSERT_EQ_INT(App_Loop(), ERR_BUSY);
         TEST_ASSERT_EQ_INT(sched_run_calls, 2);
         TEST_ASSERT_EQ_INT(link_calls, 1);
@@ -140,6 +148,7 @@ static int run_case(const char *which)
         TEST_ASSERT_EQ_INT(App_State_GetFault().source, APP_FAULT_EXTERNAL);
         TEST_ASSERT_EQ_INT(App_State_GetFault().code, ERR_TIMEOUT);
         TEST_ASSERT_EQ_INT(stop_calls, 2);
+        TEST_ASSERT_EQ_INT(wing_stops, 2);
         TEST_ASSERT_EQ_INT(uart_abort_calls, 2);
         TEST_ASSERT_EQ_INT(App_GetStopError(), ERR_HW_FAULT);
         TEST_ASSERT_EQ_INT(App_Init(), ERR_TIMEOUT);

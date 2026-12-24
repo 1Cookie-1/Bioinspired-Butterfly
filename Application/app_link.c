@@ -4,6 +4,7 @@
 #include "command_parser.h"
 #include "bsp_uart.h"
 #include "servo_control.h"
+#include "wing_control.h"
 #include "response_resources.h"
 #include <stddef.h>
 #include <string.h>
@@ -34,6 +35,7 @@ static uint32_t s_drain_calls;
 
 static Response_MotionToken_t s_motion_token;
 static bool s_motion_valid;
+static bool s_motion_is_wing_start;
 static Response_OrdinaryToken_t s_ordinary[RESPONSE_RESOURCE_NORMAL_SLOTS];
 static bool s_ordinary_valid[RESPONSE_RESOURCE_NORMAL_SLOTS];
 static Response_EmergencyToken_t s_emergency_token;
@@ -451,6 +453,13 @@ static void finish_pending_if_resolved(void)
         return;
     }
     fault = ServoControl_GetFault();
+    if (fault == ERR_OK && s_motion_is_wing_start) {
+        fault = WingControl_GetFault();
+        if (fault == ERR_OK
+            && WingControl_GetState() != WING_CONTROL_RUNNING) {
+            return;
+        }
+    }
     if (fault != ERR_OK) {
         if (!wire_reason_response(&frame, "FAILED", s_motion_token.txn_id,
                                   failure_reason(fault))) {
@@ -538,6 +547,7 @@ static ErrorCode_e handle_motion(Command_ParseResult_t parsed)
         return ERR_OK;
     }
     s_motion_valid = true;
+    s_motion_is_wing_start = false;
     was_running = all_requested_running(parsed.id);
 
     fault = ServoControl_GetFault();
@@ -586,6 +596,81 @@ static ErrorCode_e handle_motion(Command_ParseResult_t parsed)
     return App_Link_Service();
 }
 
+static ErrorCode_e handle_wing_start(void)
+{
+    Response_ResourceResult_e result;
+    ErrorCode_e execution;
+    ErrorCode_e fault;
+    bool was_running;
+    bool okay;
+
+    /* A command during pending must not overwrite the one pending transaction. */
+    if (WingControl_GetState() == WING_CONTROL_START_PENDING) {
+        WireFrame_t frame;
+        if (s_motion_valid && s_motion_is_wing_start
+            && wire_id_response(&frame, "PENDING", s_motion_token.txn_id)) {
+            put_ordinary(&frame);
+        }
+        return App_Link_Service();
+    }
+    result = ResponseResources_AcquireMotion(&s_motion_token);
+    if (result != RESPONSE_RESULT_OK) {
+        ++s_stats.motion_dropped_no_resource;
+        return ERR_OK;
+    }
+    s_motion_valid = true;
+    s_motion_is_wing_start = true;
+    was_running = WingControl_GetState() == WING_CONTROL_RUNNING;
+
+    fault = ServoControl_GetFault();
+    if (fault == ERR_OK) { fault = WingControl_GetFault(); }
+    if (fault != ERR_OK) {
+        (void)reject_slot(&s_motion_token, "FAULTED");
+        return App_Link_Service();
+    }
+    if (!was_running && ServoControl_GetPendingMask() != 0U) {
+        (void)reject_slot(&s_motion_token, "BUSY");
+        return App_Link_Service();
+    }
+
+    ++s_stats.servo_execute_calls;
+    execution = WingControl_Start();
+    switch (execution) {
+    case ERR_OK:
+        okay = immediate_slot(&s_motion_token, was_running ? "ACCEPTED" : "STARTED");
+        break;
+    case ERR_NOT_SUPPORTED:
+        okay = reject_slot(&s_motion_token, "UNCONFIGURED");
+        break;
+    case ERR_INVALID_PARAM:
+        okay = reject_slot(&s_motion_token, "OUT_OF_RANGE");
+        break;
+    case ERR_BUSY:
+        if (WingControl_GetState() == WING_CONTROL_START_PENDING) {
+            WireFrame_t frame;
+            okay = wire_id_response(&frame, "PENDING", s_motion_token.txn_id);
+            if (okay) {
+                okay = ResponseResources_PublishPending(&s_motion_token, frame.data,
+                                                        frame.length) == RESPONSE_RESULT_OK;
+            }
+        } else {
+            okay = reject_slot(&s_motion_token, "BUSY");
+        }
+        break;
+    case ERR_INVALID_STATE:
+        fault = ServoControl_GetFault();
+        if (fault == ERR_OK) { fault = WingControl_GetFault(); }
+        okay = reject_slot(&s_motion_token,
+                           fault != ERR_OK ? "FAULTED" : "NOT_READY");
+        break;
+    default:
+        okay = immediate_failure(&s_motion_token, execution);
+        break;
+    }
+    if (!okay) { return ERR_INVALID_STATE; }
+    return App_Link_Service();
+}
+
 static void cancel_pending_for_stop(void)
 {
     Response_NormalSnapshot_t snapshot;
@@ -617,6 +702,8 @@ static ErrorCode_e handle_stop(void)
     bool published = false;
     WireFrame_t frame;
 
+    /* Cancel the periodic task before changing any servo output. */
+    WingControl_Stop();
     cancel_pending_for_stop();
     have_emergency = ResponseResources_ReserveEmergency(&reserved) == RESPONSE_RESULT_OK;
     if (have_emergency) {
@@ -664,6 +751,9 @@ static ErrorCode_e handle_parsed_command(Command_ParseResult_t parsed)
         if (parsed.id == COMMAND_ID_STOP) {
             return handle_stop();
         }
+        if (parsed.id == COMMAND_ID_WING_START) {
+            return handle_wing_start();
+        }
         if (parsed.id == COMMAND_ID_LEFT_PULSE
             || parsed.id == COMMAND_ID_RIGHT_PULSE
             || parsed.id == COMMAND_ID_BOTH_PULSE) {
@@ -699,6 +789,7 @@ void App_Link_Init(void)
         s_normal_pending_abort[i] = false;
     }
     s_motion_valid = false;
+    s_motion_is_wing_start = false;
     s_emergency_valid = false;
     s_terminal_ticket_valid = false;
     s_terminal_no_ticket = false;

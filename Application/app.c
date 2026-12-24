@@ -11,6 +11,7 @@
 #include "jy61_diag.h"
 #include "servo.h"
 #include "servo_control.h"
+#include "wing_control.h"
 #include "actuator.h"
 #include <stdbool.h>
 
@@ -23,6 +24,7 @@ void App_Fault_Handler(App_FaultSource_e source, ErrorCode_e reason)
     ErrorCode_e result;
     s_ready = false;
     App_State_LatchFault(source, reason); /* Preserve cause before stopping outputs. */
+    WingControl_Stop();                  /* First cancel any periodic target writer. */
     result = Actuator_LatchFault(App_State_GetFault().code);
     if (s_stop_error == ERR_OK) { s_stop_error = result; }
     /* Stop and synchronize both managed servo channels through Servo. */
@@ -75,6 +77,7 @@ ErrorCode_e App_Init(void)
     /* Execution manager initializes both servo channels and never starts them. */
     result = ServoControl_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_SERVO_INIT, result); }
+    WingControl_Init();
     result = BSP_Uart_Init();
     if (result != ERR_OK) { return init_failed(APP_FAULT_UART_INIT, result); }
     result = BSP_DebugUart_Init();
@@ -113,6 +116,17 @@ ErrorCode_e App_Loop(void)
     if (ServoControl_GetFault() != ERR_OK) {
         return servo_fault_drain(ServoControl_GetFault());
     }
+    if (WingControl_GetFault() != ERR_OK) {
+        return servo_fault_drain(WingControl_GetFault());
+    }
+    result = WingControl_Poll(BSP_Time_GetMs());
+    if (result != ERR_OK) {
+        if (ServoControl_GetFault() != ERR_OK) {
+            return servo_fault_drain(ServoControl_GetFault());
+        }
+        App_Fault_Handler(APP_FAULT_SERVO_EXEC, result);
+        return result;
+    }
     result = App_Scheduler_Run();
     if (result != ERR_OK) {
         App_Fault_Handler(APP_FAULT_SCHEDULER, result);
@@ -127,6 +141,9 @@ ErrorCode_e App_Loop(void)
     }
     if (ServoControl_GetFault() != ERR_OK) {
         return servo_fault_drain(ServoControl_GetFault());
+    }
+    if (WingControl_GetFault() != ERR_OK) {
+        return servo_fault_drain(WingControl_GetFault());
     }
     /* Bounded USART3 consumption; sensor faults do not latch the actuator fault boundary. */
     (void)AttitudeService_Poll(BSP_Time_GetMs());

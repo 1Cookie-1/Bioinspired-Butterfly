@@ -59,14 +59,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1
 
 | 配置 | Flash（含 .data 加载副本） | `.data` | 静态 `.bss` | `._user_heap_stack` | RAM 链接占用 |
 | --- | --- | --- | --- | --- | --- |
-| Debug，诊断默认OFF | 38240 B (58.35%) | 12 B | 2224 B | 1540 B | 3776 B (18.44%) |
-| Release，诊断默认OFF | 21684 B (33.09%) | 12 B | 2216 B | 1540 B | 3768 B (18.40%) |
-| Debug，`JY61_DIAG_ENABLE=ON` | 43856 B (66.92%) | 12 B | 3392 B | 1540 B | 4944 B (24.14%) |
-| Release，`JY61_DIAG_ENABLE=ON` | 24900 B (37.99%) | 12 B | 3384 B | 1540 B | 4936 B (24.10%) |
+| Debug，诊断默认OFF | 39348 B (60.04%) | 12 B | 2236 B | 1536 B | 3784 B (18.48%) |
+| Release，诊断默认OFF | 22216 B (33.90%) | 12 B | 2220 B | 1536 B | 3768 B (18.40%) |
+| Debug，`JY61_DIAG_ENABLE=ON` | 44964 B (68.61%) | 12 B | 3404 B | 1536 B | 4952 B (24.18%) |
+| Release，`JY61_DIAG_ENABLE=ON` | 25432 B (38.81%) | 12 B | 3388 B | 1536 B | 4936 B (24.10%) |
 
-上表为阶段4-E运行期寄存器/原始错误诊断后的最终Debug/Release固件值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对85d1d5f干净基线：OFF Flash/RAM完全不变；ON Debug Flash+2352 B、Release Flash+1260 B，RAM均+640 B。增量来自诊断待发静态区4→8条（+512 B）、BSP配置/首次现场/原始计数结构及仅ON编译的采集与十六进制输出代码。ON相对OFF当前多Flash Debug5616 B/Release3216 B、RAM均1168 B。未改变链接脚本、Heap/Stack或任何USART/时钟/GPIO/定时器配置。
+上表为第一版固定预设拍翼软件加入后的Debug/Release固件值（GCC临时构建目录分别以默认OFF和显式`-DJY61_DIAG_ENABLE=ON`全量构建生成ELF/HEX/BIN）。Flash = `.text + .rodata + .data + ...`；RAM 为 `.data`、`.bss` 和 NOLOAD `._user_heap_stack` 预留之和，不代表实测运行栈峰值。相对2034438干净基线：默认OFF Debug Flash+1108 B/RAM链接+8 B，Release Flash+532 B/RAM链接不变；ON Debug Flash+1108 B/RAM+8 B，Release Flash+532 B/RAM不变。增量来自固定拍翼状态/时间推进/整数插值、ServoControl安全接口调用、START/STOP解析与App_Link/App主循环集成。生产Wing参数未配置、未启用动作，未改TIM3/PA6/PA7/安全范围/JY61P。
 
-PC测试：**29个可执行目标、56个CTest场景、273361项断言全部通过（Debug与Release各实测一次）**。阶段4-E新增`test_bsp_jy61_uart_runtime_diag`225项验证配置快照一次性、原始NE/FE/ORE/PE及组合计数、首现场不覆盖、getter无DR读/不清SR、HAL前无提前DR读、R2/恢复语义保持；`test_jy61_diag`增至186项（+34）验证CFG两行一次性、首次RAW一次、1000ms累计低频、周期/队列压力。`test_bsp_jy61_uart`1322、`test_attitude_service`293、协议82、disabled10、边界17及其他阶段旧回归保持通过。输出为人工可读定点/十六进制格式化，测试向量由软件构造/注入，不是实物抓包；实际CFG值、原始SR/NE/FE及USART1 PC显示仍待烧录验证。
+PC测试：**33个可执行目标、60个CTest场景、273705项断言全部通过（Debug与Release各实测一次）**。本轮新增`test_wing_control_production`9项（生产参数未配置/安全禁用时拒绝无动作）、`test_wing_control_safety_disabled`9项（算法参数启用但安全门禁用仍拒绝无PWM）、`test_wing_control_enabled`135项（合成参数固定曲线、相位、uint32回绕、启动Pending不更新、双路Running、重复START、STOP/S取消及停止后Poll不写）、`test_wing_command_integration`153项（完整UART解析/START-STOP/S响应资源/Ticket/BUSY/取消/故障）；`test_command_parser`扩充精确START/STOP和STARTX等非法边界。旧P/L/R/B/S、App、舵机、USART、协议、诊断及273361项旧回归全部保持。所有参数为明显合成测试夹具，实际舵机参数、安全范围和动作尚未实物验证。
 
 GNU ld 入口核验：实际链接命令包含 `-Wl,--wrap=main`，启动对象在 `bl main` 处具有 `R_ARM_THM_CALL main` 未解析重定位；最终 Debug/Release ELF 均显示该调用指向 `__wrap_main`，后者调用 `App_Init` 并按结果控制调度。`Core/Src/main.c` 的时钟配置仍由 BSP 引用。仅凭构建成功不足以确认这一关系，工具链/启动文件变更后应重新检查。
 

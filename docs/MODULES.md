@@ -22,6 +22,7 @@
 | `Modules/jy61/` | JY61P/WIT标准二进制字节流解析：0x55头、11字节、低8位累加校验、有符号小端16位、只对0x51/0x52/0x53换算g、°/s、°，未知合法类型计数不更新；坏校验后重扫已收集后缀恢复同步；无HAL/时间/动态内存/ISR依赖 | **已实现并通过PC协议向量测试**；非实物抓包 |
 | `Application/attitude_service.*` | `App_Init`初始化、`App_Loop`每轮最多返回32字节推进解析；独立三组收帧时间，全部在250ms内才valid；检测BSP epoch变化即放弃解析残缺候选并清除新鲜度，超时/错误/环满保留最后值供诊断但valid=false/stale=true；快照可看到未Poll的epoch变化；初始化/接收故障局部可重试、不进入App/UART2故障边界；只读快照与统计 | **主机替身验证**（含跨断点伪校验帧阻断）；未接姿态控制、未实物验证 |
 | `Application/jy61_diag.*`、`Config/jy61_diag_config.h` | 默认关闭的临时JY61P诊断输出；启用时经AttitudeService/BSP getter只读，每100..200ms（默认200）最多一组：四条基组（三轴/角度、有效/校验/环溢出、HAL分类、恢复/RX）+一次性两行CFG（PCLK1/Init/BRR/CR/CRH）+一次RAW FIRST +非零原始错误累计每1000ms低频一行。最多8×128静态待发，现有USART1 TryWriteFrame整帧非阻塞、NO_SPACE保留；不直接碰USART3/2或舵机 | **主机运行期寄存器Fake、开关/OFF体积/固定边界与固件构建**；实物CFG/SR/PC输出待验证 |
+| `Application/wing_control.*`、`Config/wing_config.h` | 第一版固定预设拍翼监督；默认参数未配置（0哨兵），只配置非零不足启用，仍必须过ServoControl安全门。保存OFF/START_PENDING/RUNNING/FAULTED与时间戳；初始目标经安全接口预置，启动Pending不写周期目标，双路RUNNING且无Pending才按整数三角固定曲线更新，uint32回绕、有界非阻塞；STOP先清任务再由原StopAll停机，故障边界也先取消任务。无HAL/TIM/CCR直接访问、无MODE/PID/姿态/失联检测 | **主机生产拒绝、安全禁用及合成参数算法/集成测试**；生产仍不可拍翼，实物参数/安全范围/动作待确认 |
 | `Application/app_link.*` | 阶段3响应适配：保留UART消费/调试镜像/Parser；PONG与ERR保持；L/R/B先原子预约普通槽+T+ID并检查执行状态，再调用ServoControl并映射REJECTED/ACCEPTED/STARTED/PENDING/FAILED；S始终StopAll、旧pending取消与E结果；Ticket完成/失效后释放资源；普通资源满持续消费RX并丢弃非动作回复/未执行动作，记录统计；Servo故障后非阻塞有界泵送关键终态。 | **已实现并通过主机测试**；默认安全禁用不变、无实物确认；普通饱和可静默UNKNOWN、不保证发送期限 |
 | `Common/common_types.h` | 通用定宽类型、毫秒时间类型 | **已实现** |
 | `Common/common_time.*` | 纯逻辑毫秒时间差（自动处理 32 位回绕） | **已实现**（有 PC 测试） |

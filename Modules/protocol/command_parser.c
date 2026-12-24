@@ -43,6 +43,15 @@ static Command_ParseResult_t parse_line(const uint8_t *line, uint8_t length)
     if (length == 0U) {
         return make_result(COMMAND_PARSE_ERR_COMMAND, COMMAND_ID_NONE, 0U);
     }
+    if (length == 5U && line[0] == (uint8_t)'S' && line[1] == (uint8_t)'T'
+        && line[2] == (uint8_t)'A' && line[3] == (uint8_t)'R'
+        && line[4] == (uint8_t)'T') {
+        return make_result(COMMAND_PARSE_OK, COMMAND_ID_WING_START, 0U);
+    }
+    if (length == 4U && line[0] == (uint8_t)'S' && line[1] == (uint8_t)'T'
+        && line[2] == (uint8_t)'O' && line[3] == (uint8_t)'P') {
+        return make_result(COMMAND_PARSE_OK, COMMAND_ID_STOP, 0U);
+    }
     switch (line[0]) {
     case (uint8_t)'P':
         if (length == 1U) {

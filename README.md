@@ -10,6 +10,8 @@ USART2（PA2/PA3，9600 8N1）由`BSP_Uart_Init`运行：NVIC中断接收单字�
 
 详细架构、模块状态、待核实硬件事项和构建步骤见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)、[`docs/MODULES.md`](docs/MODULES.md)、[`docs/HARDWARE_TODO.md`](docs/HARDWARE_TODO.md)、[`docs/BUILD_GUIDE.md`](docs/BUILD_GUIDE.md)。
 
+第一版固定预设拍翼控制已提供软件实现与主机测试：保留P/L/R/B/S，新增精确命令START/STOP；经现有ServoControl安全门与UART响应/Ticket非阻塞运行。生产默认安全禁用且`Config/wing_config.h`拍翼参数未配置，START会拒绝且不写PWM；没有MODE/PID/姿态闭环，蓝牙失联不会自动停止。详见[`docs/WING_CONTROL.md`](docs/WING_CONTROL.md)，实物参数与动作仍未确认。
+
 当前 PC 端测试：
 
 ```powershell

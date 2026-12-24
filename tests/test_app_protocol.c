@@ -3,6 +3,7 @@
 #include "bsp_uart.h"
 #include "command_parser.h"
 #include "servo_control.h"
+#include "wing_control.h"
 #include "response_resources.h"
 #include "stm32f1xx_hal.h"
 #include "usart.h"
@@ -99,6 +100,8 @@ int main(void)
     command_rejected("L1500\r\n", next_id++);
     command_rejected("R2500\n", next_id++);
     command_rejected("B4294967295\r\n", next_id++);
+    command_rejected("START\n", next_id++);
+    TEST_ASSERT_EQ_INT(WingControl_GetState(), WING_CONTROL_OFF);
     TEST_ASSERT_EQ_INT(fake_pwm_starts, 0);
     TEST_ASSERT_EQ_INT(fake_pwm_stops, 2);
     TEST_ASSERT_EQ_INT(fake_pwm_ever_start_mask, 0U);
@@ -113,7 +116,7 @@ int main(void)
         TEST_ASSERT_EQ_INT(App_Link_Poll(), ERR_OK);
         expect(bad_commands[i]);
     }
-    TEST_ASSERT_EQ_INT(next_id, 6U);
+    TEST_ASSERT_EQ_INT(next_id, 7U);
 
     /* 32字符边界仍合法并被明确拒绝；33字符整行ERR,COMMAND，LF后恢复。 */
     long_line[0] = 'L';
