@@ -37,6 +37,19 @@ option(JY61_DIAG_ENABLE "Enable temporary JY61P diagnostics on USART1" OFF)
 # firmware target in an explicitly separate CMake build directory.
 option(SERVO_CENTER_LAB_BUILD "Build isolated bench-only servo center firmware (never production)" OFF)
 
+# Restricted first-version trial. Inputs deliberately have NO numeric defaults:
+# only measured/approved values supplied on an explicit trial build may enable
+# it. This is separate from the untouched production defaults and lab build.
+option(WING_RESTRICTED_TRIAL_BUILD "Build an explicitly restricted wing trial (requires validated inputs)" OFF)
+set(WING_TRIAL_SAFETY_MIN_US "" CACHE STRING "Validated common servo safety minimum in microseconds")
+set(WING_TRIAL_SAFETY_MAX_US "" CACHE STRING "Validated common servo safety maximum in microseconds")
+set(WING_TRIAL_PERIOD_MS "" CACHE STRING "Validated fixed wing cycle period in milliseconds")
+set(WING_TRIAL_RIGHT_PHASE_MS "" CACHE STRING "Validated right-wing phase offset in milliseconds")
+set(WING_TRIAL_LEFT_MIN_US "" CACHE STRING "Validated left-wing lower endpoint in microseconds")
+set(WING_TRIAL_LEFT_MAX_US "" CACHE STRING "Validated left-wing upper endpoint in microseconds")
+set(WING_TRIAL_RIGHT_MIN_US "" CACHE STRING "Validated right-wing lower endpoint in microseconds")
+set(WING_TRIAL_RIGHT_MAX_US "" CACHE STRING "Validated right-wing upper endpoint in microseconds")
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -105,6 +118,10 @@ if(JY61_DIAG_ENABLE)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE JY61_DIAG_ENABLE=1U)
 endif()
 
+if(SERVO_CENTER_LAB_BUILD AND WING_RESTRICTED_TRIAL_BUILD)
+    message(FATAL_ERROR "SERVO_CENTER_LAB_BUILD and WING_RESTRICTED_TRIAL_BUILD are mutually exclusive.")
+endif()
+
 if(SERVO_CENTER_LAB_BUILD)
     message(WARNING "SERVO_CENTER_LAB_BUILD=ON: bench-only [1500,1500] us firmware; not for production.")
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/servo_center_lab_guard.c)
@@ -114,6 +131,47 @@ if(SERVO_CENTER_LAB_BUILD)
         SERVO_SAFETY_MIN_PULSE_US=1500U
         SERVO_SAFETY_MAX_PULSE_US=1500U
         WING_PRESET_CONFIGURED=0U
+    )
+endif()
+
+if(WING_RESTRICTED_TRIAL_BUILD)
+    set(WING_TRIAL_INPUTS
+        WING_TRIAL_SAFETY_MIN_US
+        WING_TRIAL_SAFETY_MAX_US
+        WING_TRIAL_PERIOD_MS
+        WING_TRIAL_RIGHT_PHASE_MS
+        WING_TRIAL_LEFT_MIN_US
+        WING_TRIAL_LEFT_MAX_US
+        WING_TRIAL_RIGHT_MIN_US
+        WING_TRIAL_RIGHT_MAX_US
+    )
+    set(WING_TRIAL_MISSING "")
+    foreach(WING_TRIAL_INPUT IN LISTS WING_TRIAL_INPUTS)
+        if("${${WING_TRIAL_INPUT}}" STREQUAL "")
+            list(APPEND WING_TRIAL_MISSING ${WING_TRIAL_INPUT})
+        elseif(NOT "${${WING_TRIAL_INPUT}}" MATCHES "^[0-9]+$")
+            message(FATAL_ERROR "${WING_TRIAL_INPUT} must be a plain non-negative decimal integer; no firmware generated.")
+        endif()
+    endforeach()
+    if(NOT WING_TRIAL_MISSING STREQUAL "")
+        message(FATAL_ERROR "Restricted wing trial requires validated inputs; missing: ${WING_TRIAL_MISSING}. No firmware generated.")
+    endif()
+
+    message(WARNING "WING_RESTRICTED_TRIAL_BUILD=ON: experimental wing firmware using explicitly supplied trial inputs.")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Application/wing_trial_guard.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        WING_RESTRICTED_TRIAL_BUILD=1U
+        SERVO_SAFETY_RANGE_ENABLED=1U
+        SERVO_SAFETY_MIN_PULSE_US=${WING_TRIAL_SAFETY_MIN_US}U
+        SERVO_SAFETY_MAX_PULSE_US=${WING_TRIAL_SAFETY_MAX_US}U
+        WING_PRESET_CONFIGURED=1U
+        WING_PRESET_PERIOD_MS=${WING_TRIAL_PERIOD_MS}U
+        WING_PRESET_UPDATE_MS=20U
+        WING_PRESET_RIGHT_PHASE_MS=${WING_TRIAL_RIGHT_PHASE_MS}U
+        WING_PRESET_LEFT_MIN_US=${WING_TRIAL_LEFT_MIN_US}U
+        WING_PRESET_LEFT_MAX_US=${WING_TRIAL_LEFT_MAX_US}U
+        WING_PRESET_RIGHT_MIN_US=${WING_TRIAL_RIGHT_MIN_US}U
+        WING_PRESET_RIGHT_MAX_US=${WING_TRIAL_RIGHT_MAX_US}U
     )
 endif()
 
